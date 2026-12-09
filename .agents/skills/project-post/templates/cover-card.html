@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!--
+    Cover card ("Stack" layout), 2560x1440. Text on the left, three browser
+    windows fanned in 3D on the right. It is the post's thumbnail
+    (webp/cover.webp) and the image for social posts (cover.png).
+    setup.sh copies it into the workdir. Then:
+    1. Set the Google Fonts link and the :root variables to the project's own
+       fonts and colours (node style.mjs <url> prints them).
+    2. Replace every {{…}} placeholder. Use only facts from the live site.
+    3. Point the three windows at out/<name>.png: back, middle, front (the
+       front one is the home page), with each page's real URL in its bar.
+    4. node render.mjs cover-card.html, then look at cover.png. The title must
+       not touch the windows, no descender may touch the line below, and no
+       text may be cut off.
+-->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;800&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+    :root {
+        --bg: #0b0f14;            /* page background */
+        --fg: #f1f4f7;            /* main text */
+        --soft: #c9d1da;          /* subtitle, chips */
+        --muted: #8b96a3;         /* description, label */
+        --faint: #64707d;         /* footer */
+        --line: #2a323c;          /* borders */
+        --panel: #10161d;         /* chips, command box */
+        --chrome: #161c23;        /* browser title bar */
+        --accent: #34d399;        /* brand colour */
+        --display: 'Plus Jakarta Sans', sans-serif;   /* title and subtitle */
+        --title-weight: 800;
+        --title-size: 190px;      /* shrink for long names (a domain: about 110px) */
+        --body: 'Plus Jakarta Sans', sans-serif;
+        --mono: 'JetBrains Mono', monospace;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body { width: 2560px; height: 1440px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: var(--body); position: relative; }
+    .grid { position: absolute; inset: 0; background-image: linear-gradient(#ffffff07 1px, transparent 1px), linear-gradient(90deg, #ffffff07 1px, transparent 1px); background-size: 96px 96px; }
+    em { font-style: italic; color: var(--accent); }
+    .left { position: absolute; left: 128px; top: 0; bottom: 0; width: 900px; display: flex; flex-direction: column; justify-content: center; }
+    .label { font-family: var(--mono); font-size: 26px; letter-spacing: .26em; text-transform: uppercase; color: var(--muted); }
+    .label b { color: var(--accent); font-weight: 500; }
+    h1 { font-family: var(--display); font-weight: var(--title-weight); font-size: var(--title-size); line-height: .95; letter-spacing: -.02em; margin-top: 28px; }
+    h2 { font-family: var(--display); font-weight: 400; font-size: 58px; line-height: 1.12; color: var(--soft); margin-top: 28px; }
+    p { font-size: 30px; line-height: 1.6; color: var(--muted); margin-top: 32px; }
+    .chips { margin-top: 44px; display: flex; flex-wrap: wrap; gap: 14px; }
+    .chip { display: inline-flex; align-items: center; gap: 14px; border: 1px solid var(--line); background: var(--panel); padding: 12px 20px; font-size: 26px; color: var(--soft); }
+    .chip kbd { font-family: var(--mono); font-size: 22px; border: 1px solid var(--line); padding: 2px 10px; color: var(--fg); }
+    .cmd { margin-top: 44px; border: 1px solid var(--line); background: var(--panel); padding: 22px 30px; font-family: var(--mono); font-size: 32px; display: flex; gap: 20px; }
+    .cmd span { color: var(--faint); }
+    .stage { position: absolute; left: 1080px; top: 0; right: 0; bottom: 0; perspective: 2600px; }
+    .win { position: absolute; width: 1400px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); box-shadow: 0 40px 120px #000a; overflow: hidden; transform-origin: left center; }
+    .win .bar { height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 22px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+    .win .bar i { width: 14px; height: 14px; border-radius: 50%; background: var(--line); }
+    .win .bar span { margin-left: 20px; flex: 1; max-width: 520px; height: 32px; border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 18px; color: var(--muted); display: flex; align-items: center; padding: 0 14px; }
+    .win img { display: block; width: 100%; }
+    .back { top: 150px; left: 420px; transform: rotateY(-24deg) rotateX(6deg) scale(.8); opacity: .55; }
+    .middle { top: 330px; left: 260px; transform: rotateY(-24deg) rotateX(6deg) scale(.86); opacity: .8; }
+    .front { top: 520px; left: 100px; transform: rotateY(-24deg) rotateX(6deg) scale(.92); }
+    .foot { position: absolute; left: 128px; bottom: 64px; font-family: var(--mono); font-size: 24px; letter-spacing: .2em; color: var(--faint); text-transform: uppercase; }
+    .foot i { display: inline-block; width: 12px; height: 12px; background: var(--accent); margin-right: 14px; }
+</style></head>
+<body>
+    <div class="grid"></div>
+    <section class="left">
+        <div class="label"><b>//</b> {{KIND: side project | redesign}} · {{DOMAIN_OR_PACKAGE}}</div>
+        <h1>{{NAME}}</h1>
+        <h2>{{ONE_LINE, optionally with one <em>accent</em> phrase}}</h2>
+        <p>{{TWO_LINE_DESCRIPTION}}</p>
+        <!-- Either key chips for a keyboard-first app… -->
+        <div class="chips"><span class="chip"><kbd>{{KEY}}</kbd>{{ACTION}}</span></div>
+        <!-- …or the start command (delete the one you don't use):
+        <div class="cmd"><span>$</span> {{COMMAND}}</div> -->
+    </section>
+    <div class="stage">
+        <div class="win back"><div class="bar"><i></i><i></i><i></i><span>{{BACK_URL}}</span></div><img src="out/{{BACK}}.png"></div>
+        <div class="win middle"><div class="bar"><i></i><i></i><i></i><span>{{MIDDLE_URL}}</span></div><img src="out/{{MIDDLE}}.png"></div>
+        <div class="win front"><div class="bar"><i></i><i></i><i></i><span>{{DOMAIN}}</span></div><img src="out/{{HOME}}.png"></div>
+    </div>
+    <div class="foot"><i></i>{{DOMAIN}} · by {{AUTHOR}}</div>
+</body></html>
