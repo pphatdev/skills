@@ -1,0 +1,30 @@
+name: "[Verify] Claim authorship of a skill"
+description: Get credited on a published skill you wrote. The bot checks the proof repo is yours and holds the same SKILL.md.
+title: "[Verify]: "
+labels: ["submission", "type:verify"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep the title as `[Verify]: <skill-name>`. Once approved, the skill shows your GitHub profile on skills.pphat.me.
+  - type: input
+    id: skill
+    attributes:
+      label: Skill name
+      description: The published skill you wrote, as it appears in the catalog.
+      placeholder: code-review
+    validations:
+      required: true
+  - type: input
+    id: proof
+    attributes:
+      label: Proof repository
+      description: "A public repo owned by you (or an org you're a public member of) that contains this skill's SKILL.md with the same content. `owner/repo` or a link to the folder."
+      placeholder: your-name/your-skills
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Optional. Anything a reviewer should know.

@@ -1,0 +1,49 @@
+name: "[New] Submit a new skill"
+description: Submit a SKILL.md you wrote. A bot validates it, then a maintainer reviews and the bot publishes it.
+title: "[New]: "
+labels: ["submission", "type:new"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit) to get a live preview, or paste a SKILL.md below.
+        Keep the title as `[New]: <skill-name>`. Editing this issue re-runs the checks.
+        Skills with scripts or templates: use the **[Import]** form and point at your repo instead.
+  - type: input
+    id: name
+    attributes:
+      label: Skill name
+      description: Lowercase letters, digits and hyphens. Must equal `name` in the frontmatter.
+      placeholder: code-review
+    validations:
+      required: true
+  - type: textarea
+    id: skill
+    attributes:
+      label: SKILL.md
+      description: The whole file, frontmatter included.
+      render: markdown
+      placeholder: |
+        ---
+        name: code-review
+        description: >-
+          Load this skill when reviewing a pull request - correctness first,
+          then risk, then style.
+        user-invocable: true
+        ---
+
+        # Code review
+
+        Category: Development - Review
+
+        ## Purpose
+        ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Terms
+      options:
+        - label: I wrote this skill (or have the right to submit it), and it can be published in pphatdev/skills.
+          required: true
