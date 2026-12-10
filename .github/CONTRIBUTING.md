@@ -21,6 +21,38 @@ loadable in every supported agent; the README covers the background.
 
 5. CI runs validation plus a skills.sh discovery smoke test.
 
+## Submitting a skill through an issue
+
+No fork or pull request needed: the issue forms and a bot do the paperwork.
+Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit)
+(live preview, import from your repo), or open a form directly:
+
+| Form | Title | For |
+| --- | --- | --- |
+| **[New]** | `[New]: <skill-name>` | A SKILL.md you paste into the issue |
+| **[Import]** | `[Import]: <owner/repo>` | Skill folders in your public repo (scripts and templates included) |
+| **[Verify]** | `[Verify]: <skill-name>` | Claim authorship of a published skill |
+
+What happens next (labels in brackets):
+
+1. **[submission]**: the bot (`.github/workflows/submissions.yml`) builds the
+   candidate and runs `scripts/validate-skills.sh` over the collection plus the
+   candidate. It also checks name clashes, file count and size, and path safety.
+   It posts one report comment and labels the issue **[validated]** or
+   **[need-fix]**. Editing the issue re-runs the checks. Imports are pinned to
+   the commit that was validated.
+2. **Review**: a maintainer comments `/approve`, `/needs-fix <notes>` or
+   `/reject <reason>`. Anyone can comment `/revalidate`. An edit after
+   validation resets the review.
+3. **[approved] → [published]**: on `/approve`, the bot re-checks that nothing
+   changed since validation. It commits the skill to `.agents/skills/<name>/`,
+   records the author in `.agents/authors.json` and closes the issue.
+
+`.agents/authors.json` maps each skill to its author. New skills credit the
+submitter. Imports credit the repo's owner, verified when the submitter owns
+the repo. A **[Verify]** issue proves ownership with a repo you own that holds
+the same SKILL.md. The site builds author pages from this file.
+
 ## Commits and PRs
 
 - Conventional-commit subjects: `feat:`, `fix:`, `docs:`, `chore:`,

@@ -1,0 +1,39 @@
+name: "[Import] Import skills from your repo"
+description: Point at skills in your public GitHub repo. The bot validates them; after review they're copied here, pinned to the reviewed commit.
+title: "[Import]: "
+labels: ["submission", "type:import"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep the title as `[Import]: <owner/repo>`. Whole skill folders are imported (SKILL.md plus scripts, templates and so on).
+        The bot pins the commit it validated; pushing new commits to your repo later won't change what gets published.
+  - type: input
+    id: source
+    attributes:
+      label: Repository
+      description: "`owner/repo` or a GitHub link (a `/tree/<branch>/<folder>` link also works)."
+      placeholder: your-name/your-skills
+    validations:
+      required: true
+  - type: input
+    id: ref
+    attributes:
+      label: Branch, tag or commit
+      description: Optional. Defaults to the branch in the link, or the repo's default branch.
+      placeholder: main
+  - type: textarea
+    id: skills
+    attributes:
+      label: Skill folders
+      description: One per line, the folder holding each SKILL.md (or the SKILL.md path). Leave empty to import every skill in the repo (up to 20).
+      placeholder: |
+        .agents/skills/code-review
+        skills/release-notes
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Terms
+      options:
+        - label: I wrote these skills (or have the right to submit them), and they can be published in pphatdev/skills.
+          required: true

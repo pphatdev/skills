@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate frontmatter, names, duplicates
         run: sh scripts/validate-skills.sh
+      - name: Submission bot parses
+        run: node --check scripts/submissions/bot.mjs
 
   discovery:
     name: skills.sh discovery smoke test

@@ -1,0 +1,40 @@
+name: Skill submissions
+
+# The bot behind the [New] / [Import] / [Verify] issue forms: validates on open and edit,
+# and acts on maintainer commands (/approve, /reject, /needs-fix) and /revalidate.
+# Untrusted issue text only reaches the bot through the event payload file, never
+# through `${{ }}` in a run step.
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  # One run per issue at a time, in order (an edit and an /approve must not interleave).
+  group: submission-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    if: >-
+      !github.event.issue.pull_request &&
+      (github.event_name == 'issues' || (github.event.comment.user.type != 'Bot' && startsWith(github.event.comment.body, '/')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the submission bot
+        run: node scripts/submissions/bot.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: a Cloudflare Pages deploy hook URL, so the site rebuilds after a publish.
+          SITE_DEPLOY_HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Write a skill with a live preview
+    url: https://skills.pphat.me/submit
+    about: Build the SKILL.md on the site, then it opens the right submission form for you.
