@@ -113,6 +113,23 @@ async function setStatus(issue, status) {
 
 const comment = (n, body) => gh("POST", `${issuePath(n)}/comments`, { body });
 
+/** POST the site's deploy hook (SITE_DEPLOY_HOOK); true when the build was queued. */
+async function triggerSiteBuild() {
+    if (!process.env.SITE_DEPLOY_HOOK) return false;
+    if (DRY) {
+        log("would POST SITE_DEPLOY_HOOK");
+        return true;
+    }
+    try {
+        const res = await fetch(process.env.SITE_DEPLOY_HOOK, { method: "POST" });
+        if (!res.ok) log(`SITE_DEPLOY_HOOK answered ${res.status}`);
+        return res.ok;
+    } catch (e) {
+        log(`SITE_DEPLOY_HOOK failed: ${e.message ?? e}`);
+        return false;
+    }
+}
+
 /** The bot's single report comment on an issue, created or updated in place. */
 /** Comments on an issue. In a dry run against a fixture issue there are none (or a test fingerprint). */
 async function listComments(n) {
@@ -796,11 +813,16 @@ async function act(issue, cmd, arg, actor, via) {
         await setStatus(issue, "published");
         const site = "https://skills.pphat.me";
         const list = names.map(x => (r.kind === "verify" ? `- \`${x}\`: ${site}/skills/${x}` : `- \`${x}\`: ${site}/skills/${x} · install with \`npx pphat add skill ${REPO} --skill ${x}\``)).join("\n");
+        // Rebuild the site first, so the comment can say honestly when the page goes live.
+        const rebuilding = await triggerSiteBuild();
+        const when = rebuilding
+            ? "⏳ The site is rebuilding now: give it a few minutes before opening the link (a 404 until then just means the build isn't done)."
+            : "⏳ The page appears on the site after its next build; until then the link shows a 404.";
+        const cli = r.kind === "verify" ? "" : "\n\nFirst time? Install the CLI once with `npm install -g @pphatdev/registry@latest` (there's no npm package named `pphat`, so `npx pphat` needs it).";
         await comment(
             n,
-            `🚀 ${r.kind === "verify" ? `@${issue.user.login} is now credited as the author` : "Published"} in ${sha === "dry-run" ? "(dry run)" : sha.slice(0, 7)}. Approved by @${actor}.\n\n${list}\n\nThe site picks it up on its next build.`
+            `🚀 ${r.kind === "verify" ? `@${issue.user.login} is now credited as the author` : "Published"} in ${sha === "dry-run" ? "(dry run)" : sha.slice(0, 7)}. Approved by @${actor}.\n\n${list}\n\n${when}${cli}`
         );
-        if (process.env.SITE_DEPLOY_HOOK && !DRY) await fetch(process.env.SITE_DEPLOY_HOOK, { method: "POST" }).catch(() => {});
         return gh("PATCH", issuePath(n), { state: "closed", state_reason: "completed" });
     } catch (e) {
         log(e.stack ?? e);
