@@ -7,7 +7,8 @@ name: Skill submissions
 
 on:
   issues:
-    types: [opened, edited, reopened]
+    # labeled: only the `revalidate` label does anything (the bot ignores every other one)
+    types: [opened, edited, reopened, labeled]
   issue_comment:
     types: [created]
 
