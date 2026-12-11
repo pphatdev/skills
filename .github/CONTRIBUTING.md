@@ -49,12 +49,22 @@ What happens next (labels in brackets):
    It posts one report comment and labels the issue **[validated]** or
    **[need-fix]**. Editing the issue re-runs the checks. Imports are pinned to
    the commit that was validated.
-3. **Review**: a maintainer comments `/approve`, `/needs-fix <notes>` or
-   `/reject <reason>`. Anyone can comment `/revalidate`. Maintainers can also add the
-   **[revalidate]** label, which re-runs the checks the same way. The bot
-   removes the label again, so it can be added as often as needed. An edit after
-   validation resets the review.
-4. **[approved] → [published]**: on `/approve`, the bot re-checks that nothing
+3. **Review**: a maintainer sets the status with a label, or with the matching
+   comment:
+
+   | Label | Comment | Does |
+   | --- | --- | --- |
+   | **[approved]** | `/approve` | publishes (step 4) |
+   | **[need-fix]** | `/needs-fix <notes>` | asks for changes (put notes in a comment) |
+   | **[rejected]** | `/reject <reason>` | rejects and closes |
+   | **[revalidate]** or **[validated]** | `/revalidate` | re-runs the checks |
+
+   The bot removes the label you added and runs the action, which sets the real
+   status. So a refused action leaves the status as it was: approving before
+   `validated`, or without write access. **[published]** and **[extracting]** are
+   the bot's own and are removed if a person adds them. Anyone can comment
+   `/revalidate`. An edit after validation resets the review.
+4. **[approved] → [published]**: on approval, the bot re-checks that nothing
    changed since validation. It commits the skill to `.agents/skills/<name>/`,
    records the author in `.agents/authors.json` and closes the issue.
 
