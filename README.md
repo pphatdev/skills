@@ -293,3 +293,7 @@ npx skills update          # pull the latest versions
 npx skills list            # see what is installed
 npx skills remove <name>   # uninstall
 ```
+
+## License
+
+[MIT](LICENSE). Submitted skills are published under the same license: the submission form's terms checkbox says so.
