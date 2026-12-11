@@ -6,20 +6,22 @@
 A curated collection of skills for agent workflows, following the open
 [Agent Skills](https://agentskills.io) `SKILL.md` format. The same 26
 skills live in one place - the cross-agent standard `.agents/skills/`
-directory (plus `.agents/agents/` for role skills) - and load natively
-in Mistral Vibe, Gemini CLI, Codex, Cursor, and OpenCode - see
-[Multi-agent support](#multi-agent-support) for how each agent is
-bridged.
+directory, one folder per author (plus `.agents/agents/` for role
+skills) - load natively in Mistral Vibe and install into any agent with
+`pphat add skill` - see [Multi-agent support](#multi-agent-support) for
+how each agent is bridged.
 
 ## Structure
 
 ```
 .
 ├── .agents/                 canonical skills - edit here
-│   ├── skills/              workflow skills: how to do a thing (flat, one level)
-│   │   ├── brainstorming/   design: brainstorming, research, planning
-│   │   ├── debug/           development: run, debug, test
-│   │   └── ...              one directory per skill, 20 in total
+│   ├── skills/              catalog skills, one folder per author: <owner>/<skill>/
+│   │   ├── pphatdev/        the maintainer's workflow skills
+│   │   │   ├── brainstorming/   design: brainstorming, research, planning
+│   │   │   ├── debug/           development: run, debug, test
+│   │   │   └── ...
+│   │   └── L-Sophat/        a contributor's skills, under their GitHub handle
 │   └── agents/              role skills: who does it
 │       ├── agent-start/     startup contract for every session
 │       ├── design/          design-agent
@@ -47,8 +49,15 @@ bridged.
 
 Canonical skills live only under `.agents/`; the only other dotted
 directory is configuration (`.vibe/`). There are no mirrors or generated
-copies - the flat layout under `.agents/skills/` is what every scanner
-reads directly.
+copies.
+
+Catalog skills are namespaced by author: `.agents/skills/<owner>/<skill>/SKILL.md`,
+where `<owner>` is the author's GitHub handle and `name` in the frontmatter
+equals `<skill>`. A skill's id is `<owner>/<skill>` (for example
+`L-Sophat/project-structure`), so two authors can both publish a `review`.
+Names stay unique per owner. Installed copies are still flat
+(`<agent>/skills/<skill>/`), so only one skill of a given name can be
+installed at a time; `pphat add skill` keeps the first and says so.
 
 Workflow skills define *how* to do a kind of work (debug, plan, test). Role
 skills define *how an agent operates* in a domain and compose the workflow
@@ -108,7 +117,7 @@ Conventions this repo enforces:
 
 ## Adding a skill
 
-1. Create `.agents/skills/<skill-name>/SKILL.md` with valid frontmatter.
+1. Create `.agents/skills/<your-github-handle>/<skill-name>/SKILL.md` with valid frontmatter.
 2. Validate: `sh scripts/validate-skills.sh` - must exit 0.
 3. Reload in your session with `/reload` (Vibe) or start a new session
    (other agents).
@@ -141,8 +150,8 @@ Open an issue with one of the forms under [Issues → New issue](https://github.
 | Form | Title | For |
 |---|---|---|
 | **[New]** | `[New]: <skill-name>` | Paste a SKILL.md into the issue |
-| **[Import]** | `[Import]: <owner>/<repo>` | Skill folders from your public repo, pinned to a commit |
-| **[Verify]** | `[Verify]: <skill-name>` | Claim authorship of a published skill |
+| **[Import]** | `[Import]: <owner>/<repo>` | Skill folders from your public repo, pinned to a commit, published under `<owner>/` |
+| **[Verify]** | `[Verify]: <owner>/<skill-name>` | Claim authorship of a published skill |
 
 ### What happens next
 
@@ -151,7 +160,7 @@ Open an issue with one of the forms under [Issues → New issue](https://github.
 | `extracting` | A skill-bundle is being unpacked into the issue: SKILL.md becomes readable and editable, and other files are listed |
 | `need-fix` | The checks found problems; the report comment lists them. Edit the issue and the checks re-run |
 | `validated` | The checks passed (the same `validate-skills.sh` as CI, plus name clashes, file limits and path safety). It waits for review |
-| `approved` → `published` | A maintainer approved it. The bot commits it to `.agents/skills/<name>/`, credits you in `.agents/authors.json` and closes the issue |
+| `approved` → `published` | A maintainer approved it. The bot commits it to `.agents/skills/<owner>/<name>/` (your handle for [New], the repo owner's for [Import]), credits you in `.agents/authors.json` and closes the issue |
 | `rejected` | Not accepted |
 
 A title that doesn't match its form is renamed by the bot, so it never fails a
@@ -180,15 +189,17 @@ reserved or duplicate names. All of this runs in CI - see [CI](#ci).
 ## Multi-agent support
 
 Every agent discovers skills flat (`<dir>/<skill-name>/SKILL.md`, one
-level), and that is exactly the layout under `.agents/skills/`. Each
-supported agent is bridged accordingly:
+level). The catalog is one level deeper (`<owner>/<skill>/`), so agents
+that scan `.agents/skills/` natively don't load it when you work inside
+this repo; install the skills you want instead (`pphat add skill` finds
+the nested layout). Vibe lists the owner folders in its config:
 
 | Agent | Discovery path | How it is provided |
 |---|---|---|
-| Mistral Vibe | `skill_paths` in `.vibe/config.toml` | committed config, points at `.agents/skills/` and the role-skill categories |
-| Gemini CLI | `.agents/skills/` | native (run `/trust` first) |
-| Cursor | `.agents/skills/` | native |
-| OpenCode | `.agents/skills/` | native |
+| Mistral Vibe | `skill_paths` in `.vibe/config.toml` | committed config, points at each `.agents/skills/<owner>/` and the role-skill categories |
+| Gemini CLI | `.agents/skills/` | not one level deep any more - install via `pphat add skill` |
+| Cursor | `.agents/skills/` | not one level deep any more - install via `pphat add skill` |
+| OpenCode | `.agents/skills/` | not one level deep any more - install via `pphat add skill` |
 | Codex | `.agents/skills/` | native scan (undocumented depth) |
 | Claude Code | `.claude/skills/` | not discovered in this repo - install via skills.sh or copy manually |
 
@@ -217,9 +228,10 @@ npx skills add pphatdev/skills --skill debug -a claude-code -y
 
 How this repo supports it:
 
-- The canonical workflow skills under `.agents/skills/` are discovered
-  natively: the CLI walks its discovery containers, and the flat
-  `<skill-name>/SKILL.md` layout matches what it scans for.
+- The catalog skills under `.agents/skills/<owner>/<skill>/` are found by
+  the CLI's walk of its discovery containers (CI checks this on every
+  push). Two owners' skills with one name install to the same folder, so
+  pick one with `--skill`.
 - Frontmatter values must not contain `': '`: unquoted YAML scalars
   with a colon-space break strict parsers (the CLI skips such skills
   entirely). The validator rejects them.

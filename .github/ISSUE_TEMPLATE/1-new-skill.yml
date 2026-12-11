@@ -8,6 +8,7 @@ body:
       value: |
         Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit) to get a live preview, or paste a SKILL.md below.
         Keep the title as `[New]: <skill-name>`. Editing this issue re-runs the checks.
+        It's published under your GitHub handle, as `<your-handle>/<skill-name>`.
         Skills with scripts or templates: use the **[Import]** form and point at your repo instead.
   - type: input
     id: name
