@@ -45,5 +45,5 @@ body:
     attributes:
       label: Terms
       options:
-        - label: I wrote this skill (or have the right to submit it), and it can be published in pphatdev/skills.
+        - label: I wrote this skill (or have the right to submit it), and it can be published in pphatdev/skills under the MIT License.
           required: true
