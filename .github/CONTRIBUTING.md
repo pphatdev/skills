@@ -31,7 +31,7 @@ Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit)
 | --- | --- | --- |
 | **[New]** | `[New]: <skill-name>` | A SKILL.md you paste into the issue, or a `skill-bundle/1` block (the whole folder, gzipped) that [skills.pphat.me/submit](https://skills.pphat.me/submit) fills in for long or multi-file skills |
 | **[Import]** | `[Import]: <owner/repo>` | Skill folders in your public repo (scripts and templates included) |
-| **[Verify]** | `[Verify]: <skill-name>` | Claim authorship of a published skill |
+| **[Verify]** | `[Verify]: <owner>/<skill-name>` | Claim authorship of a published skill |
 
 What happens next (labels in brackets):
 
@@ -65,7 +65,7 @@ What happens next (labels in brackets):
    the bot's own and are removed if a person adds them. Anyone can comment
    `/revalidate`. An edit after validation resets the review.
 4. **[approved] → [published]**: on approval, the bot re-checks that nothing
-   changed since validation. It commits the skill to `.agents/skills/<name>/`,
+   changed since validation. It commits the skill to `.agents/skills/<owner>/<name>/`,
    records the author in `.agents/authors.json` and closes the issue.
 
 `.agents/authors.json` maps each skill to its author. New skills credit the

@@ -8,6 +8,7 @@ body:
       value: |
         Keep the title as `[Import]: <owner/repo>`. Whole skill folders are imported (SKILL.md plus scripts, templates and so on).
         The bot pins the commit it validated; pushing new commits to your repo later won't change what gets published.
+        Skills are published under the repo owner's handle: `review` from `alice/skills` becomes `alice/review`.
   - type: input
     id: source
     attributes:

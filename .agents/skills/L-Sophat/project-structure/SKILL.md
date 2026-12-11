@@ -204,7 +204,7 @@ Always keep public discovery files up-to-date in `public/`:
 
 Use the built-in scaffolding script to create a compliant module in one command:
 ```bash
-./.agents/skills/project-structure/scripts/scaffold-module.sh <module-name> [sub-module-name]
+./.agents/skills/L-Sophat/project-structure/scripts/scaffold-module.sh <module-name> [sub-module-name]
 ```
 
 See [scripts/scaffold-module.sh](./scripts/scaffold-module.sh) for details.
