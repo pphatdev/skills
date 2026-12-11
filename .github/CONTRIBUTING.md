@@ -50,7 +50,9 @@ What happens next (labels in brackets):
    **[need-fix]**. Editing the issue re-runs the checks. Imports are pinned to
    the commit that was validated.
 3. **Review**: a maintainer comments `/approve`, `/needs-fix <notes>` or
-   `/reject <reason>`. Anyone can comment `/revalidate`. An edit after
+   `/reject <reason>`. Anyone can comment `/revalidate`. Maintainers can also add the
+   **[revalidate]** label, which re-runs the checks the same way. The bot
+   removes the label again, so it can be added as often as needed. An edit after
    validation resets the review.
 4. **[approved] → [published]**: on `/approve`, the bot re-checks that nothing
    changed since validation. It commits the skill to `.agents/skills/<name>/`,

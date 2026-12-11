@@ -17,6 +17,8 @@
  * then it's reviewed again like any other.
  * Commands (write access):  /approve   /reject <reason>   /needs-fix <notes>
  * Commands (anyone):        /revalidate
+ * Label (triage access):    `revalidate` re-runs the checks like /revalidate, then the bot
+ *                           removes it again, so it works as a button
  *
  * Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
  * optional SITE_DEPLOY_HOOK (POSTed after a publish), DRY_RUN=1 (log writes instead).
@@ -55,6 +57,7 @@ const LABELS = {
     approved: ["1d76db", "Approved by a maintainer, publishing"],
     rejected: ["b60205", "Not accepted"],
     published: ["6f42c1", "Published to the catalog"],
+    revalidate: ["ededed", "Add to re-run the submission checks; the bot removes it again"],
 };
 const STATUS = ["extracting", "need-fix", "validated", "approved", "rejected", "published"];
 
@@ -794,6 +797,14 @@ async function main() {
     }
     await ensureLabels();
 
+    if (name === "issues" && event.action === "labeled") {
+        // Issues opened from the forms fire `labeled` for their own labels too: only `revalidate` counts.
+        if (event.label?.name !== "revalidate") return;
+        await gh("DELETE", `${issuePath(issue.number)}/labels/revalidate`).catch(() => {});
+        issue.labels = issue.labels.filter(l => (typeof l === "string" ? l : l.name) !== "revalidate");
+        if (issue.state !== "open") return log(`#${issue.number} closed: revalidate label ignored`);
+        return validateAndReport(issue, `Re-checked: @${event.sender?.login ?? "a maintainer"} added the \`revalidate\` label.`);
+    }
     if (name === "issues") {
         if (issue.state !== "open") return;
         if (event.action === "edited" && !event.changes?.body && !event.changes?.title) return;
