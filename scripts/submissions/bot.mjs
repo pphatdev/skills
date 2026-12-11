@@ -28,7 +28,7 @@
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -47,6 +47,11 @@ const MARKER = "<!-- skills-bot:report -->";
 const LIMITS = { files: 50, fileBytes: 200_000, totalBytes: 1_000_000, importSkills: 20 };
 const SAFE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** A GitHub handle: the owner folder in `.agents/skills/<owner>/<skill>/`. */
+const OWNER_RE = /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/;
+/** Where a catalog skill lives, and its id: `<owner>/<skill>`. */
+const skillId = s => `${s.owner}/${s.name}`;
+const skillDir = (root, s) => join(root, SKILLS_DIR, s.owner, s.name);
 
 const LABELS = {
     submission: ["5319e7", "A skill submission from the issue forms"],
@@ -369,13 +374,16 @@ async function fromNew(issue) {
         if (!fm.body) errors.push("The SKILL.md has no instructions after the frontmatter.");
     }
     if (titleValue(issue.title) !== name) errors.push(`Set the issue title to \`[New]: ${name || "<skill-name>"}\`.`);
-    return { errors, skills: [{ name, files, source: null, bundled: bundle ? "bundle" : extra ? "extracted" : null }] };
+    // a new skill is published under the submitter's handle
+    return { errors, skills: [{ owner: issue.user.login, name, files, source: null, bundled: bundle ? "bundle" : extra ? "extracted" : null }] };
 }
 
 async function resolveRef(owner, repo, ref) {
-    const r = ref || (await gh("GET", `/repos/${owner}/${repo}`)).default_branch;
+    const info = await gh("GET", `/repos/${owner}/${repo}`);
+    const r = ref || info.default_branch;
     const commit = await gh("GET", `/repos/${owner}/${repo}/commits/${encodeURIComponent(r)}`);
-    return { ref: r, sha: commit.sha };
+    // the owner's handle as GitHub spells it, whatever case the form used
+    return { ref: r, sha: commit.sha, owner: info.owner?.login ?? owner };
 }
 
 async function fromImport(issue) {
@@ -431,7 +439,8 @@ async function fromImport(issue) {
         const fm = frontmatter(normalize(md) + "\n");
         if (!fm?.name) errors.push(`\`${prefix}SKILL.md\` has no \`name\` in its frontmatter.`);
         else if (!fm.body) errors.push(`\`${prefix}SKILL.md\` has no instructions after the frontmatter.`);
-        skills.push({ name: fm?.name ?? dir.split("/").pop(), files, source: { repo: fullName, ref: pinned.ref, sha: pinned.sha, path: dir } });
+        // an import is published under the repo owner's handle
+        skills.push({ owner: pinned.owner, name: fm?.name ?? dir.split("/").pop(), files, source: { repo: fullName, ref: pinned.ref, sha: pinned.sha, path: dir } });
     }
     return { errors, skills, pinned };
 }
@@ -440,24 +449,25 @@ async function fromImport(issue) {
 function checkCandidates(skills, errors) {
     const seen = new Set();
     for (const s of skills) {
+        if (!OWNER_RE.test(s.owner)) errors.push(`\`${s.owner}\` isn't a GitHub handle the catalog can file skills under.`);
         if (!NAME_RE.test(s.name)) errors.push(`\`${s.name}\`: names are lowercase letters, digits and single hyphens.`);
-        if (seen.has(s.name)) errors.push(`\`${s.name}\` appears twice in this submission.`);
-        seen.add(s.name);
-        if (existsSync(join(ROOT, SKILLS_DIR, s.name))) errors.push(`\`${s.name}\` already exists in the catalog. Pick another name, or open a pull request to update the existing skill.`);
+        if (seen.has(skillId(s))) errors.push(`\`${skillId(s)}\` appears twice in this submission.`);
+        seen.add(skillId(s));
+        if (existsSync(skillDir(ROOT, s))) errors.push(`\`${skillId(s)}\` already exists in the catalog. Pick another name, or open a pull request to update the existing skill.`);
         if (s.files.length > LIMITS.files) errors.push(`\`${s.name}\` has ${s.files.length} files; the limit is ${LIMITS.files}.`);
         const total = s.files.reduce((n, f) => n + f.data.length, 0);
         if (total > LIMITS.totalBytes) errors.push(`\`${s.name}\` is ${total} bytes; the limit is ${LIMITS.totalBytes}.`);
     }
     // Only an unsafe name stops the validator (it becomes a folder path); otherwise it
     // runs too, so the report lists every problem at once.
-    if (skills.some(s => !NAME_RE.test(s.name) || existsSync(join(ROOT, SKILLS_DIR, s.name)))) return { errors, warnings: [] };
+    if (skills.some(s => !OWNER_RE.test(s.owner) || !NAME_RE.test(s.name) || existsSync(skillDir(ROOT, s)))) return { errors, warnings: [] };
 
     // The validator runs over a copy of .agents with the candidates added, so it also
     // catches clashes with every existing skill and agent.
     const tmp = mkdtempSync(join(tmpdir(), "skills-"));
     try {
         cpSync(join(ROOT, ".agents"), join(tmp, ".agents"), { recursive: true });
-        for (const s of skills) writeSkill(join(tmp, SKILLS_DIR, s.name), s.files);
+        for (const s of skills) writeSkill(skillDir(tmp, s), s.files);
         let out = "";
         try {
             out = execFileSync("sh", [join(ROOT, "scripts/validate-skills.sh"), join(tmp, ".agents")], { encoding: "utf8" });
@@ -487,8 +497,8 @@ function writeSkill(dir, files) {
 /** What exactly was validated: approving checks this hasn't changed. */
 function fingerprint(kind, skills, extra = "") {
     const h = createHash("sha256").update(`${kind}\n${extra}\n`);
-    for (const s of [...skills].sort((a, b) => a.name.localeCompare(b.name))) {
-        h.update(`skill:${s.name}\n${s.source ? `${s.source.repo}@${s.source.sha}:${s.source.path}\n` : ""}`);
+    for (const s of [...skills].sort((a, b) => skillId(a).localeCompare(skillId(b)))) {
+        h.update(`skill:${skillId(s)}\n${s.source ? `${s.source.repo}@${s.source.sha}:${s.source.path}\n` : ""}`);
         for (const f of [...s.files].sort((a, b) => a.path.localeCompare(b.path))) h.update(`${f.path}:${f.exec ? 1 : 0}:${sha256(f.data)}\n`);
     }
     return h.digest("hex");
@@ -511,14 +521,30 @@ async function ownsRepo(login, owner) {
     );
 }
 
+/**
+ * A [Verify] form's skill as `owner/skill`: given that way it must exist; a bare name is
+ * accepted when exactly one owner has it. null when it names no published skill.
+ */
+function resolveSkillId(asked) {
+    const [a, b, ...rest] = asked.split("/");
+    if (rest.length) return null;
+    if (b !== undefined) return OWNER_RE.test(a) && NAME_RE.test(b) && existsSync(join(ROOT, SKILLS_DIR, a, b, "SKILL.md")) ? `${a}/${b}` : null;
+    if (!NAME_RE.test(a)) return null;
+    const root = join(ROOT, SKILLS_DIR);
+    const owners = readdirSync(root).filter(o => OWNER_RE.test(o) && existsSync(join(root, o, a, "SKILL.md")));
+    return owners.length === 1 ? `${owners[0]}/${a}` : null;
+}
+
 async function checkVerify(issue) {
     const form = parseForm(issue.body);
     const errors = [];
-    const name = (form["skill name"] ?? "").trim();
+    const asked = (form["skill name"] ?? "").trim();
     const login = issue.user.login;
-    const published = join(ROOT, SKILLS_DIR, name, "SKILL.md");
-    if (!NAME_RE.test(name) || !existsSync(published)) return { errors: [`\`${name || "empty"}\` isn't a published skill. Use the name shown in the catalog.`], claim: null };
+    const name = resolveSkillId(asked);
+    const published = name && join(ROOT, SKILLS_DIR, ...name.split("/"), "SKILL.md");
+    if (!name || !existsSync(published)) return { errors: [`\`${asked || "empty"}\` isn't a published skill. Use \`owner/skill\` as shown in the catalog.`], claim: null };
     if (titleValue(issue.title) !== name) errors.push(`Set the issue title to \`[Verify]: ${name}\`.`);
+    const leaf = name.split("/")[1];
     const current = readAuthors()[name];
     if (current?.author?.toLowerCase() === login.toLowerCase() && current.verified) errors.push(`@${login} is already the verified author of \`${name}\`.`);
 
@@ -530,7 +556,7 @@ async function checkVerify(issue) {
     try {
         const pinned = await resolveRef(src.owner, src.repo, src.ref);
         const tree = await gh("GET", `/repos/${src.owner}/${src.repo}/git/trees/${pinned.sha}?recursive=1`);
-        const candidates = tree.tree.filter(e => e.type === "blob" && (src.path ? e.path === `${src.path}/SKILL.md` : e.path === `${name}/SKILL.md` || e.path.endsWith(`/${name}/SKILL.md`)));
+        const candidates = tree.tree.filter(e => e.type === "blob" && (src.path ? e.path === `${src.path}/SKILL.md` : e.path === `${leaf}/SKILL.md` || e.path.endsWith(`/${leaf}/SKILL.md`)));
         const want = normalize(readFileSync(published, "utf8"));
         for (const c of candidates) {
             const blob = await gh("GET", `/repos/${src.owner}/${src.repo}/git/blobs/${c.sha}`);
@@ -539,7 +565,7 @@ async function checkVerify(issue) {
                 break;
             }
         }
-        if (!candidates.length) errors.push(`No \`${name}/SKILL.md\` found in \`${src.owner}/${src.repo}\`.`);
+        if (!candidates.length) errors.push(`No \`${leaf}/SKILL.md\` found in \`${src.owner}/${src.repo}\`.`);
         else if (!match) errors.push(`The SKILL.md in \`${src.owner}/${src.repo}\` doesn't match the published \`${name}\` (compared ignoring line endings and surrounding whitespace).`);
     } catch (e) {
         errors.push(e.status === 404 ? `Couldn't read \`${src.owner}/${src.repo}\`. Is it public?` : `GitHub error reading the proof repo: ${e.message}`);
@@ -569,7 +595,7 @@ function renderReport(issue, r, note = "") {
         if (r.claim) lines.push(`Claim: @${r.claim.login} wrote \`${r.claim.name}\`, proven by \`${r.claim.source.repo}@${r.claim.source.sha.slice(0, 7)}\` (\`${r.claim.source.path || "/"}\`).`, "");
     } else if (r.skills.length) {
         lines.push("| skill | files | source |", "| --- | --- | --- |");
-        for (const s of r.skills) lines.push(`| \`${s.name}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : s.bundled ? `this issue (${s.bundled})` : "this issue"} |`);
+        for (const s of r.skills) lines.push(`| \`${skillId(s)}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : s.bundled ? `this issue (${s.bundled})` : "this issue"} |`);
         lines.push("");
         // Bundled or extracted files aren't readable in the issue body, so show reviewers what's inside.
         for (const s of r.skills.filter(x => x.bundled)) lines.push(...bundleContents(s), "");
@@ -586,7 +612,7 @@ function renderReport(issue, r, note = "") {
 /** Each bundled file, collapsed, so reviewers can read it. Capped to keep the comment under GitHub's 65,536 characters. */
 const SHOW_BYTES = 45_000;
 function bundleContents(skill) {
-    const out = [`**Files in the \`${skill.name}\` bundle:**`, ""];
+    const out = [`**Files in the \`${skillId(skill)}\` bundle:**`, ""];
     let budget = SHOW_BYTES;
     for (const f of [...skill.files].sort((a, b) => (a.path === "SKILL.md" ? -1 : b.path === "SKILL.md" ? 1 : a.path.localeCompare(b.path)))) {
         const text = f.data.toString("utf8");
@@ -613,9 +639,12 @@ export function expectedTitle(issue) {
     const kind = kindOf(issue.title);
     const form = parseForm(issue.body ?? "");
     let value = null;
-    if (kind === "new" || kind === "verify") {
+    if (kind === "new") {
         const name = (form["skill name"] ?? "").trim();
         if (NAME_RE.test(name) && titleValue(issue.title) !== name) value = name;
+    } else if (kind === "verify") {
+        const id = resolveSkillId((form["skill name"] ?? "").trim());
+        if (id && titleValue(issue.title) !== id) value = id;
     } else if (kind === "import") {
         const src = parseRepo(form["repository"] ?? "");
         const full = src && `${src.owner}/${src.repo}`;
@@ -710,17 +739,16 @@ async function publish(issue, r, approver) {
         return { sha, names: [r.claim.name] };
     }
 
-    for (const s of r.skills) writeSkill(join(ROOT, SKILLS_DIR, s.name), s.files);
+    for (const s of r.skills) writeSkill(skillDir(ROOT, s), s.files);
     const owners = {};
     for (const s of r.skills) {
         // New skills belong to the submitter. Imports belong to the repo's owner; verified
         // when the submitter owns the repo (or is a public member of its org).
-        const owner = s.source ? s.source.repo.split("/")[0] : login;
-        owners[s.name] = { author: owner, verified: s.source ? await ownsRepo(login, owner) : true };
+        owners[skillId(s)] = { author: s.owner, verified: s.source ? await ownsRepo(login, s.owner) : true };
     }
     writeAuthors(a => {
         for (const s of r.skills)
-            a[s.name] = { ...owners[s.name], submittedBy: login, issue: issue.number, type: r.kind, ...(s.source ? { source: s.source } : {}), publishedAt: now };
+            a[skillId(s)] = { ...owners[skillId(s)], submittedBy: login, issue: issue.number, type: r.kind, ...(s.source ? { source: s.source } : {}), publishedAt: now };
     });
 
     // The live tree must still validate (another submission may have landed meanwhile).
@@ -729,7 +757,7 @@ async function publish(issue, r, approver) {
     } catch (e) {
         throw new Error(`validation failed on the live tree:\n${String(e.stdout ?? "").slice(-1500)}`);
     }
-    const names = r.skills.map(s => s.name);
+    const names = r.skills.map(skillId);
     const subject = names.length === 1 ? `feat(skills): add ${names[0]} (#${issue.number})` : `feat(skills): import ${names.length} skills from ${r.skills[0].source.repo} (#${issue.number})`;
     const body = [
         r.kind === "import" ? `Imported from ${r.skills[0].source.repo}@${r.skills[0].source.sha}.` : `Submitted in #${issue.number}.`,

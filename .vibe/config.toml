@@ -1,13 +1,14 @@
 # Project-local Vibe configuration.
 # Loads this collection's skills into Vibe's discovery.
-# Workflow skills live flat under .agents/skills/
-# (<dir>/<skill-name>/SKILL.md), so the directory alone covers them.
+# Catalog skills live under .agents/skills/<owner>/<skill-name>/SKILL.md;
+# Vibe scans one level, so each owner folder is listed.
 # Role skills keep their category subdirectories under .agents/agents/,
 # so each category directory is listed explicitly.
 
 skill_paths = [
-  # Workflow skills
-  ".agents/skills",
+  # Catalog skills, one entry per owner folder
+  ".agents/skills/pphatdev",
+  ".agents/skills/L-Sophat",
   # Agent role skills
   ".agents/agents",
   ".agents/agents/design",
