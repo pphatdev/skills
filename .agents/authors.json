@@ -1,4 +1,12 @@
 {
+    "project-structure": {
+        "author": "L-Sophat",
+        "verified": true,
+        "submittedBy": "L-Sophat",
+        "issue": 45,
+        "type": "new",
+        "publishedAt": "2026-12-11T03:24:26.169Z"
+    },
     "tailwind-suggest-canonical-classes": {
         "author": "pphatdev",
         "verified": true,
