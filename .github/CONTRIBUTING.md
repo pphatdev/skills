@@ -35,16 +35,24 @@ Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit)
 
 What happens next (labels in brackets):
 
-1. **[submission]**: the bot (`.github/workflows/submissions.yml`) builds the
+1. **[extracting]** (a `[New]` issue sent as a `skill-bundle/1` block only):
+   the bot unpacks the bundle into the issue. The SKILL.md field becomes the
+   plain SKILL.md, which you can read and edit there. An `### Other files`
+   section lists the rest, which travel in a hidden block at the end of the
+   issue. Then it goes on to the checks below. To change those other files,
+   submit the skill again.
+2. **[submission]**: the bot (`.github/workflows/submissions.yml`) builds the
    candidate and runs `scripts/validate-skills.sh` over the collection plus the
    candidate. It also checks name clashes, file count and size, and path safety.
+   If a title doesn't match its form (say `[New]: my-skil` for the name
+   `my-skill`), the bot renames the issue to match instead of failing it.
    It posts one report comment and labels the issue **[validated]** or
    **[need-fix]**. Editing the issue re-runs the checks. Imports are pinned to
    the commit that was validated.
-2. **Review**: a maintainer comments `/approve`, `/needs-fix <notes>` or
+3. **Review**: a maintainer comments `/approve`, `/needs-fix <notes>` or
    `/reject <reason>`. Anyone can comment `/revalidate`. An edit after
    validation resets the review.
-3. **[approved] → [published]**: on `/approve`, the bot re-checks that nothing
+4. **[approved] → [published]**: on `/approve`, the bot re-checks that nothing
    changed since validation. It commits the skill to `.agents/skills/<name>/`,
    records the author in `.agents/authors.json` and closes the issue.
 

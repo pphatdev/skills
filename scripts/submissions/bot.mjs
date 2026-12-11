@@ -10,8 +10,11 @@
  *   [Import]: skill folders in the submitter's public repo, pinned to a commit
  *   [Verify]: claim authorship of a published skill
  *
- * Status labels:  submission → need-fix | validated → approved → published
- *                                              ↘ need-fix | rejected
+ * Status labels:  submission → [extracting] → need-fix | validated → approved → published
+ *                                                             ↘ need-fix | rejected
+ * A [New] issue carrying a skill-bundle is labelled `extracting` while the bot unpacks it
+ * into the issue (SKILL.md as plain text, other files in a hidden skill-files block),
+ * then it's reviewed again like any other.
  * Commands (write access):  /approve   /reject <reason>   /needs-fix <notes>
  * Commands (anyone):        /revalidate
  *
@@ -24,7 +27,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 /* ---------- config ---------- */
 
@@ -46,13 +49,14 @@ const LABELS = {
     "type:new": ["c5def5", "Submission: a new skill"],
     "type:import": ["c5def5", "Submission: skills imported from the author's repo"],
     "type:verify": ["c5def5", "Submission: claim authorship of a published skill"],
+    extracting: ["fbca04", "Unpacking a skill-bundle into the issue before the checks"],
     "need-fix": ["d93f0b", "The submission needs changes before review"],
     validated: ["0e8a16", "Passed the bot's checks, waiting for a maintainer"],
     approved: ["1d76db", "Approved by a maintainer, publishing"],
     rejected: ["b60205", "Not accepted"],
     published: ["6f42c1", "Published to the catalog"],
 };
-const STATUS = ["need-fix", "validated", "approved", "rejected", "published"];
+const STATUS = ["extracting", "need-fix", "validated", "approved", "rejected", "published"];
 
 /* ---------- GitHub API ---------- */
 
@@ -214,35 +218,89 @@ const normalize = s => s.replace(/\r\n/g, "\n").trim();
  */
 export const BUNDLE_HEADER = "skill-bundle/1 gzip+base64";
 
-/** null when the field isn't a bundle; otherwise the files, or the reason it can't be read. */
-export function unbundle(field) {
-    const text = field.replace(/\r\n/g, "\n").trim();
-    if (!text.startsWith(BUNDLE_HEADER)) return null;
-    const b64 = text.slice(BUNDLE_HEADER.length).replace(/\s+/g, "");
-    if (!/^[A-Za-z0-9+/_-]+=*$/.test(b64)) return { error: "The skill bundle isn't valid base64. Submit it again from skills.pphat.me/submit." };
+/**
+ * gzip(JSON {"files":[{path,text}]}) in base64 → files, or the reason it can't be read.
+ * Shared by the bundle and the hidden skill-files block, with the same limits.
+ */
+function unpackFiles(b64, what) {
+    if (!/^[A-Za-z0-9+/_-]+=*$/.test(b64)) return { error: `The ${what} isn't valid base64. Submit it again from skills.pphat.me/submit.` };
     let data;
     try {
         const json = gunzipSync(Buffer.from(b64, "base64"), { maxOutputLength: LIMITS.totalBytes * 2 }).toString("utf8");
         data = JSON.parse(json);
     } catch {
-        return { error: "The skill bundle couldn't be unpacked (it may have been cut off). Submit it again from skills.pphat.me/submit." };
+        return { error: `The ${what} couldn't be unpacked (it may have been cut off). Submit it again from skills.pphat.me/submit.` };
     }
     const list = Array.isArray(data?.files) ? data.files : null;
-    if (!list?.length) return { error: "The skill bundle has no files." };
-    if (list.length > LIMITS.files) return { error: `The skill bundle has ${list.length} files; the limit is ${LIMITS.files}.` };
+    if (!list?.length) return { error: `The ${what} has no files.` };
+    if (list.length > LIMITS.files) return { error: `The ${what} has ${list.length} files; the limit is ${LIMITS.files}.` };
     const files = [];
     const seen = new Set();
     for (const f of list) {
-        if (typeof f?.path !== "string" || typeof f?.text !== "string") return { error: "The skill bundle has an entry without a path or text." };
+        if (typeof f?.path !== "string" || typeof f?.text !== "string") return { error: `The ${what} has an entry without a path or text.` };
         if (!SAFE_PATH.test(f.path) || f.path.split("/").some(seg => seg === "." || seg === "..")) return { error: `\`${f.path.slice(0, 120)}\` has characters that aren't allowed in a file path.` };
-        if (seen.has(f.path)) return { error: `\`${f.path}\` appears twice in the skill bundle.` };
+        if (seen.has(f.path)) return { error: `\`${f.path}\` appears twice in the ${what}.` };
         seen.add(f.path);
         const buf = Buffer.from(f.text);
         if (buf.length > LIMITS.fileBytes) return { error: `\`${f.path}\` is ${buf.length} bytes; files are limited to ${LIMITS.fileBytes}.` };
         files.push({ path: f.path, data: buf, exec: f.text.startsWith("#!") });
     }
-    if (!seen.has("SKILL.md")) return { error: "The skill bundle has no SKILL.md at its top level." };
     return { files };
+}
+
+/** null when the field isn't a bundle; otherwise the files, or the reason it can't be read. */
+export function unbundle(field) {
+    const text = field.replace(/\r\n/g, "\n").trim();
+    if (!text.startsWith(BUNDLE_HEADER)) return null;
+    const out = unpackFiles(text.slice(BUNDLE_HEADER.length).replace(/\s+/g, ""), "skill bundle");
+    if (out.error) return out;
+    if (!out.files.some(f => f.path === "SKILL.md")) return { error: "The skill bundle has no SKILL.md at its top level." };
+    return out;
+}
+
+/* ---------- extracting a bundle into the issue ---------- */
+
+/** Where an extracted bundle keeps the files besides SKILL.md: a hidden comment at the end of the body. Standard base64, so no "--" inside the comment. */
+const FILES_RE = /<!-- skill-files\/1 gzip\+base64\n([A-Za-z0-9+/=\s]+?)\n-->/;
+
+export const packFiles = files => gzipSync(Buffer.from(JSON.stringify({ files: files.map(f => ({ path: f.path, text: f.data.toString("utf8") })) }))).toString("base64");
+
+/** The files in an extracted issue's hidden block (never SKILL.md: that's the visible field), null when there's none. */
+export function extraFiles(body = "") {
+    const m = body.match(FILES_RE);
+    if (!m) return null;
+    const out = unpackFiles(m[1].replace(/\s+/g, ""), "skill-files block");
+    if (out.error) return out;
+    if (out.files.some(f => f.path === "SKILL.md")) return { error: "The skill-files block can't hold SKILL.md; it belongs in the SKILL.md field." };
+    return out;
+}
+
+/** A code fence longer than any backtick run in the text, so the text can't close it. */
+const fenceFor = text => "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1)));
+
+/**
+ * The issue body with the bundle unpacked: the SKILL.md section holds the SKILL.md as
+ * plain text (so it can be read and edited in the issue), an `### Other files` section
+ * lists the rest, and those files ride along in the hidden skill-files block. Every
+ * other section is kept as it was. null when the result won't fit in an issue.
+ */
+export function extractedBody(body, files) {
+    const text = body.replace(/\r\n/g, "\n");
+    const start = text.search(/^### +SKILL\.md *$/im);
+    if (start === -1) return null;
+    // The section ends at the next `### ` heading, except an `### Other files` left by an earlier extraction.
+    const next = text.slice(start + 1).search(/\n### +(?!Other files *$)/im);
+    const end = next === -1 ? text.length : start + 1 + next;
+    const md = files.find(f => f.path === "SKILL.md").data.toString("utf8").replace(/\n+$/, "");
+    const others = files.filter(f => f.path !== "SKILL.md").sort((a, b) => a.path.localeCompare(b.path));
+    const fence = fenceFor(md);
+    const section = [`### SKILL.md`, "", `${fence}markdown`, md, fence];
+    if (others.length) {
+        section.push("", "### Other files", "", ...others.map(f => `- \`${f.path}\` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`), "", "_Unpacked from a skill-bundle by the bot. Edit the SKILL.md above to change it; to change these files, submit the skill again._");
+    }
+    let out = `${text.slice(0, start)}${section.join("\n")}\n${text.slice(end)}`.replace(FILES_RE, "").trimEnd();
+    if (others.length) out += `\n\n<!-- skill-files/1 gzip+base64\n${packFiles(others)}\n-->`;
+    return out.length <= 65_000 ? out : null;
 }
 
 async function fromNew(issue) {
@@ -252,7 +310,9 @@ async function fromNew(issue) {
     const field = unfence(form["skill.md"] ?? "");
     const bundle = unbundle(field);
     if (bundle?.error) return { errors: [bundle.error], skills: [] };
-    const files = bundle ? bundle.files : [{ path: "SKILL.md", data: Buffer.from(field), exec: false }];
+    const extra = bundle ? null : extraFiles(issue.body);
+    if (extra?.error) return { errors: [extra.error], skills: [] };
+    const files = bundle ? bundle.files : [{ path: "SKILL.md", data: Buffer.from(field), exec: false }, ...(extra?.files ?? [])];
     const md = files.find(f => f.path === "SKILL.md").data.toString("utf8");
     const fm = frontmatter(md);
     if (!fm) errors.push("The SKILL.md has no frontmatter. It must start with a `---` block holding `name` and `description`.");
@@ -261,7 +321,7 @@ async function fromNew(issue) {
         if (!fm.body) errors.push("The SKILL.md has no instructions after the frontmatter.");
     }
     if (titleValue(issue.title) !== name) errors.push(`Set the issue title to \`[New]: ${name || "<skill-name>"}\`.`);
-    return { errors, skills: [{ name, files, source: null, bundled: !!bundle }] };
+    return { errors, skills: [{ name, files, source: null, bundled: bundle ? "bundle" : extra ? "extracted" : null }] };
 }
 
 async function resolveRef(owner, repo, ref) {
@@ -461,9 +521,9 @@ function renderReport(issue, r, note = "") {
         if (r.claim) lines.push(`Claim: @${r.claim.login} wrote \`${r.claim.name}\`, proven by \`${r.claim.source.repo}@${r.claim.source.sha.slice(0, 7)}\` (\`${r.claim.source.path || "/"}\`).`, "");
     } else if (r.skills.length) {
         lines.push("| skill | files | source |", "| --- | --- | --- |");
-        for (const s of r.skills) lines.push(`| \`${s.name}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : s.bundled ? "this issue (bundle)" : "this issue"} |`);
+        for (const s of r.skills) lines.push(`| \`${s.name}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : s.bundled ? `this issue (${s.bundled})` : "this issue"} |`);
         lines.push("");
-        // A bundle is unreadable in the issue, so show reviewers what's inside it.
+        // Bundled or extracted files aren't readable in the issue body, so show reviewers what's inside.
         for (const s of r.skills.filter(x => x.bundled)) lines.push(...bundleContents(s), "");
     }
     if (r.errors.length) lines.push("**Fix these, then edit the issue (the checks re-run on every edit):**", "", ...r.errors.map(e => `- ${e}`), "");
@@ -494,7 +554,59 @@ function bundleContents(skill) {
     return out;
 }
 
+/**
+ * The title the form would have written, from the issue's own fields, when it differs
+ * from the current one only in its value: `[New]: <name>`, `[Import]: <owner/repo>`,
+ * `[Verify]: <name>`. null when it already matches or the field itself is unusable
+ * (those errors stay in the report).
+ */
+export function expectedTitle(issue) {
+    const kind = kindOf(issue.title);
+    const form = parseForm(issue.body ?? "");
+    let value = null;
+    if (kind === "new" || kind === "verify") {
+        const name = (form["skill name"] ?? "").trim();
+        if (NAME_RE.test(name) && titleValue(issue.title) !== name) value = name;
+    } else if (kind === "import") {
+        const src = parseRepo(form["repository"] ?? "");
+        const full = src && `${src.owner}/${src.repo}`;
+        if (full && titleValue(issue.title).toLowerCase() !== full.toLowerCase()) value = full;
+    }
+    return value && `[${kind[0].toUpperCase()}${kind.slice(1)}]: ${value}`;
+}
+
+/** Rename the issue to match its fields instead of asking the submitter to. Returns a note for the report. */
+async function fixTitle(issue) {
+    const title = expectedTitle(issue);
+    if (!title) return "";
+    const was = issue.title;
+    await gh("PATCH", issuePath(issue.number), { title });
+    issue.title = title;
+    return `The title was \`${was.slice(0, 120)}\`; the bot renamed it to \`${title}\` to match the form.`;
+}
+
+/**
+ * A [New] issue whose SKILL.md field is a skill-bundle: label it `extracting`, unpack it
+ * into the issue body (extractedBody) and carry on, so the review that follows reads the
+ * plain SKILL.md. Edits by the bot's token don't start another run. Returns a note.
+ */
+async function extractBundle(issue) {
+    if (kindOf(issue.title) !== "new") return "";
+    const bundle = unbundle(unfence(parseForm(issue.body ?? "")["skill.md"] ?? ""));
+    if (!bundle || bundle.error) return ""; // not a bundle, or the review reports why it can't be read
+    await setStatus(issue, "extracting");
+    await upsertReport(issue.number, `${MARKER}\n<!-- fingerprint: -->\n### ⏳ Extracting\n\nUnpacking the skill-bundle (${bundle.files.length} file${bundle.files.length === 1 ? "" : "s"}) into this issue, then reviewing it again…`);
+    const body = extractedBody(issue.body, bundle.files);
+    if (!body) return "The skill-bundle is too big to unpack into the issue, so it stays packed; the files below come from it.";
+    await gh("PATCH", issuePath(issue.number), { body });
+    issue.body = body;
+    log(`#${issue.number} extracted ${bundle.files.length} file(s)`);
+    return `Extracted ${bundle.files.length} file${bundle.files.length === 1 ? "" : "s"} from the skill-bundle into this issue and reviewed it again.`;
+}
+
 async function validateAndReport(issue, note) {
+    const notes = [note, await fixTitle(issue), await extractBundle(issue)].filter(Boolean);
+    note = notes.join(" ");
     const r = await evaluate(issue);
     const report = renderReport(issue, r, note);
     if (process.env.DRY_REPORT) writeFileSync(process.env.DRY_REPORT, report);
