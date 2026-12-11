@@ -30,12 +30,14 @@ bridged.
 ├── .vibe/config.toml        Vibe skill_paths wiring
 ├── .github/
 │   ├── workflows/skills.yml     CI: validate, discovery
-│   ├── CONTRIBUTING.md         how to add a skill
+│   ├── workflows/submissions.yml  submission bot: checks, review labels, publish
+│   ├── CONTRIBUTING.md         how to add or submit a skill
 │   ├── PULL_REQUEST_TEMPLATE.md
-│   ├── ISSUE_TEMPLATE/          bug report, skill request
+│   ├── ISSUE_TEMPLATE/          [New], [Import], [Verify] submission forms; bug report, skill request
 │   └── CODEOWNERS
 ├── scripts/
-│   └── validate-skills.sh     frontmatter and name validation (CI-ready)
+│   ├── validate-skills.sh     frontmatter and name validation (CI-ready)
+│   └── submissions/bot.mjs    the submission bot (no dependencies)
 ├── samples/                 sample projects
 │   └── console-mistral-ai/
 ├── assets/
@@ -110,6 +112,59 @@ Conventions this repo enforces:
 2. Validate: `sh scripts/validate-skills.sh` - must exit 0.
 3. Reload in your session with `/reload` (Vibe) or start a new session
    (other agents).
+
+## Submitting a skill
+
+You don't need to clone the repository or open a pull request to share a skill.
+Submissions go through an issue: a bot checks them, a maintainer reviews them,
+and the bot publishes approved ones and credits you as the author.
+
+### From the website (easiest)
+
+Go to [skills.pphat.me/submit](https://skills.pphat.me/submit). You can:
+
+- **Write it in the form**, with a live SKILL.md preview and a checklist.
+- **Import from a public GitHub repo**: paste `owner/repo` or a link to the
+  folder, then pick one skill or several at once. The bot copies the whole folder
+  (SKILL.md, `references/`, `scripts/`) from the commit it checked.
+- **Pick a folder on your device**. It's read in your browser and never uploaded.
+
+`submit for review ↗` opens a prefilled issue here. A long skill, or one with
+files besides SKILL.md, is sent as a compressed `skill-bundle/1` block, which
+the bot unpacks for you. A skill too big even for that can be submitted by
+signing in with GitHub, or copied and pasted into the form.
+
+### Straight from GitHub
+
+Open an issue with one of the forms under [Issues → New issue](https://github.com/pphatdev/skills/issues/new/choose):
+
+| Form | Title | For |
+|---|---|---|
+| **[New]** | `[New]: <skill-name>` | Paste a SKILL.md into the issue |
+| **[Import]** | `[Import]: <owner>/<repo>` | Skill folders from your public repo, pinned to a commit |
+| **[Verify]** | `[Verify]: <skill-name>` | Claim authorship of a published skill |
+
+### What happens next
+
+| Status label | Meaning |
+|---|---|
+| `extracting` | A skill-bundle is being unpacked into the issue: SKILL.md becomes readable and editable, and other files are listed |
+| `need-fix` | The checks found problems; the report comment lists them. Edit the issue and the checks re-run |
+| `validated` | The checks passed (the same `validate-skills.sh` as CI, plus name clashes, file limits and path safety). It waits for review |
+| `approved` → `published` | A maintainer approved it. The bot commits it to `.agents/skills/<name>/`, credits you in `.agents/authors.json` and closes the issue |
+| `rejected` | Not accepted |
+
+A title that doesn't match its form is renamed by the bot, so it never fails a
+submission on its own.
+
+**Maintainers** set the status by adding a label: `approved`, `need-fix`,
+`rejected`, or `revalidate` to re-run the checks. Alternatively, comment
+`/approve`, `/needs-fix <notes>`, `/reject <reason>` or `/revalidate` (anyone
+can use `/revalidate`). The bot removes the label you added and runs the
+action, so a refused one (such as approving before `validated`) leaves the
+status unchanged.
+
+Full details: [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Validation
 
@@ -187,6 +242,9 @@ skills.sh. To publish the role skills too, they would move under
 |---|---|---|
 | validate | PR + push | `validate-skills.sh` - frontmatter, names, duplicates |
 | discovery | PR + push | `npx skills add . --list` - the skills.sh CLI must find the collection with no parse errors |
+
+`.github/workflows/submissions.yml` runs the submission bot on issue events
+(opened, edited, labeled) and comments. See [Submitting a skill](#submitting-a-skill).
 
 ## Installation
 
