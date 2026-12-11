@@ -17,8 +17,10 @@
  * then it's reviewed again like any other.
  * Commands (write access):  /approve   /reject <reason>   /needs-fix <notes>
  * Commands (anyone):        /revalidate
- * Label (triage access):    `revalidate` re-runs the checks like /revalidate, then the bot
- *                           removes it again, so it works as a button
+ * Labels (instead of the commands): `approved` → /approve, `need-fix` → /needs-fix,
+ *   `rejected` → /reject, `revalidate` or `validated` → /revalidate. The bot removes the
+ *   label that was added and runs the command, which sets the real status; `published`
+ *   and `extracting` are the bot's own and are removed again if a person adds them.
  *
  * Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
  * optional SITE_DEPLOY_HOOK (POSTed after a publish), DRY_RUN=1 (log writes instead).
@@ -558,7 +560,7 @@ function renderReport(issue, r, note = "") {
     if (r.errors.length) lines.push("**Fix these, then edit the issue (the checks re-run on every edit):**", "", ...r.errors.map(e => `- ${e}`), "");
     if (r.warnings.length) lines.push("**Warnings:**", "", ...r.warnings.map(w => `- ${w}`), "");
     if (ok) {
-        lines.push("A maintainer will review it next. Maintainers: comment `/approve`, `/needs-fix <notes>` or `/reject <reason>`.");
+        lines.push("A maintainer will review it next. Maintainers: add the `approved`, `need-fix` or `rejected` label, or comment `/approve`, `/needs-fix <notes>` or `/reject <reason>`.");
         if (r.kind === "import") lines.push("", `Pinned to \`${r.pinned.sha.slice(0, 7)}\`: later pushes to the repo won't change what gets published. To pick up new commits, comment \`/revalidate\`.`);
     }
     return lines.join("\n");
@@ -733,26 +735,51 @@ export function parseCommand(body = "") {
 async function onCommand(issue, commentBody, actor) {
     const c = parseCommand(commentBody);
     if (!c) return;
+    return act(issue, c.cmd, c.arg, actor, `/${c.cmd}`);
+}
+
+/**
+ * Status labels a maintainer can add instead of commenting a command. The bot first
+ * removes the label that was added, then runs the command, which sets the real status
+ * itself; so a refused action (not validated yet, no write access) leaves the status
+ * as it was. Labels the bot alone sets are removed again.
+ */
+export const LABEL_ACTIONS = { approved: "approve", "need-fix": "needs-fix", rejected: "reject", revalidate: "revalidate", validated: "revalidate" };
+const BOT_ONLY = ["published", "extracting"];
+
+async function onLabel(issue, label, actor) {
+    const cmd = LABEL_ACTIONS[label];
+    if (!cmd && !BOT_ONLY.includes(label)) return; // any other label, incl. the ones a form adds when the issue opens
+    await gh("DELETE", `${issuePath(issue.number)}/labels/${encodeURIComponent(label)}`).catch(() => {});
+    issue.labels = issue.labels.filter(l => (typeof l === "string" ? l : l.name) !== label);
+    if (!cmd) return comment(issue.number, `@${actor} \`${label}\` is set by the bot only, so it was removed. Use \`approved\`, \`need-fix\`, \`rejected\` or \`revalidate\`.`);
+    if (issue.state !== "open" && cmd === "revalidate") return log(`#${issue.number} closed: ${label} label ignored`);
+    return act(issue, cmd, "", actor, `the \`${label}\` label`);
+}
+
+/** Run a maintainer action, from a comment command or a status label (`via` says which, for messages). */
+async function act(issue, cmd, arg, actor, via) {
     const n = issue.number;
     const labels = issue.labels.map(l => (typeof l === "string" ? l : l.name));
+    const c = { cmd, arg };
 
-    if (c.cmd === "revalidate") return validateAndReport(issue, `Re-checked on request by @${actor}.`);
+    if (c.cmd === "revalidate") return validateAndReport(issue, via.startsWith("/") ? `Re-checked on request by @${actor}.` : `Re-checked: @${actor} added ${via}.`);
 
-    if (!(await canReview(actor))) return comment(n, `@${actor} only maintainers with write access can use \`/${c.cmd}\`.`);
+    if (!(await canReview(actor))) return comment(n, `@${actor} only maintainers with write access can use ${via.startsWith("/") ? `\`${via}\`` : via}.`);
     if (issue.state !== "open") return comment(n, `This submission is closed; reopen it first.`);
 
     if (c.cmd === "reject") {
         await setStatus(issue, "rejected");
-        await comment(n, `Rejected by @${actor}.${c.arg ? `\n\n> ${c.arg.replace(/\n/g, "\n> ")}` : ""}`);
+        await comment(n, `Rejected by @${actor}${via.startsWith("/") ? "" : ` (${via})`}.${c.arg ? `\n\n> ${c.arg.replace(/\n/g, "\n> ")}` : ""}`);
         return gh("PATCH", issuePath(n), { state: "closed", state_reason: "not_planned" });
     }
     if (c.cmd === "needs-fix") {
         await setStatus(issue, "need-fix");
-        return comment(n, `@${issue.user.login} changes requested by @${actor}:${c.arg ? `\n\n> ${c.arg.replace(/\n/g, "\n> ")}` : ""}\n\nEdit the issue to apply them; the checks re-run and it goes back for review.`);
+        return comment(n, `@${issue.user.login} changes requested by @${actor}${c.arg ? `:\n\n> ${c.arg.replace(/\n/g, "\n> ")}` : via.startsWith("/") ? "." : ` (${via}); see the review comments for what to change.`}\n\nEdit the issue to apply them; the checks re-run and it goes back for review.`);
     }
 
     // /approve
-    if (!labels.includes("validated")) return comment(n, `@${actor} this submission isn't \`validated\` yet, so it can't be approved. Wait for the checks to pass (or comment \`/revalidate\`).`);
+    if (!labels.includes("validated")) return comment(n, `@${actor} this submission isn't \`validated\` yet, so it can't be approved. Wait for the checks to pass (or add the \`revalidate\` label).`);
     const validated = await reportFingerprint(n);
     const r = await evaluate(issue);
     if (r.errors.length) {
@@ -761,7 +788,7 @@ async function onCommand(issue, commentBody, actor) {
     }
     if (!validated || validated !== r.fp) {
         await upsertReport(n, renderReport(issue, r, "The submission changed after it was validated; re-checked."));
-        return comment(n, `@${actor} the content changed since the last validation (an edit, or a new upstream commit was picked up). It's been re-checked: review the report above and \`/approve\` again.`);
+        return comment(n, `@${actor} the content changed since the last validation (an edit, or a new upstream commit was picked up). It's been re-checked: review the report above and approve again (the \`approved\` label or \`/approve\`).`);
     }
     await setStatus(issue, "approved");
     try {
@@ -777,7 +804,7 @@ async function onCommand(issue, commentBody, actor) {
         return gh("PATCH", issuePath(n), { state: "closed", state_reason: "completed" });
     } catch (e) {
         log(e.stack ?? e);
-        return comment(n, `⚠️ Publishing failed after approval; the submission stays \`approved\`. A maintainer can fix the cause and comment \`/approve\` again.\n\n\`\`\`\n${String(e.message).slice(0, 1500)}\n\`\`\``);
+        return comment(n, `⚠️ Publishing failed after approval; the submission stays \`approved\`. A maintainer can fix the cause and approve again (the \`approved\` label or \`/approve\`).\n\n\`\`\`\n${String(e.message).slice(0, 1500)}\n\`\`\``);
     }
 }
 
@@ -798,12 +825,9 @@ async function main() {
     await ensureLabels();
 
     if (name === "issues" && event.action === "labeled") {
-        // Issues opened from the forms fire `labeled` for their own labels too: only `revalidate` counts.
-        if (event.label?.name !== "revalidate") return;
-        await gh("DELETE", `${issuePath(issue.number)}/labels/revalidate`).catch(() => {});
-        issue.labels = issue.labels.filter(l => (typeof l === "string" ? l : l.name) !== "revalidate");
-        if (issue.state !== "open") return log(`#${issue.number} closed: revalidate label ignored`);
-        return validateAndReport(issue, `Re-checked: @${event.sender?.login ?? "a maintainer"} added the \`revalidate\` label.`);
+        // Labels the bot sets itself (with GITHUB_TOKEN) don't start a run, so this is a person.
+        if (event.sender?.type === "Bot") return;
+        return onLabel(issue, event.label?.name ?? "", event.sender?.login ?? "a maintainer");
     }
     if (name === "issues") {
         if (issue.state !== "open") return;
