@@ -151,17 +151,41 @@ function kindOf(title = "") {
 
 const titleValue = title => title.replace(/^\s*\[[^\]]+\]\s*:\s*/, "").trim();
 
+/**
+ * The `### Label` headings of an issue-form body that start a section: [offset, label]
+ * for each one outside a fenced code block. A SKILL.md pasted into a field is fenced, and
+ * its own `### ` headings must not split the field.
+ */
+export function formHeadings(text) {
+    const out = [];
+    let fence = null; // the opening fence's character and length while inside a block
+    let at = 0;
+    for (const line of text.split("\n")) {
+        const f = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+        if (fence) {
+            if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
+        } else if (f && !(f[1][0] === "`" && f[2].includes("`"))) {
+            fence = f[1];
+        } else {
+            const h = line.match(/^### +(.*)$/);
+            if (h) out.push([at, h[1].trim()]);
+        }
+        at += line.length + 1;
+    }
+    return out;
+}
+
 /** Issue-form bodies are `### Label\n\nvalue` sections; "_No response_" means empty. */
 export function parseForm(body = "") {
     const out = {};
-    const parts = body.replace(/\r\n/g, "\n").split(/^### +/m).slice(1);
-    for (const part of parts) {
-        const nl = part.indexOf("\n");
-        const label = part.slice(0, nl === -1 ? undefined : nl).trim().toLowerCase();
-        let value = nl === -1 ? "" : part.slice(nl + 1).trim();
+    const text = body.replace(/\r\n/g, "\n");
+    const heads = formHeadings(text);
+    heads.forEach(([at, label], i) => {
+        const end = i + 1 < heads.length ? heads[i + 1][0] : text.length;
+        let value = text.slice(text.indexOf("\n", at) === -1 ? end : Math.min(end, text.indexOf("\n", at) + 1), end).trim();
         if (value === "_No response_") value = "";
-        out[label] = value;
-    }
+        out[label.toLowerCase()] = value;
+    });
     return out;
 }
 
@@ -286,11 +310,13 @@ const fenceFor = text => "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map
  */
 export function extractedBody(body, files) {
     const text = body.replace(/\r\n/g, "\n");
-    const start = text.search(/^### +SKILL\.md *$/im);
-    if (start === -1) return null;
-    // The section ends at the next `### ` heading, except an `### Other files` left by an earlier extraction.
-    const next = text.slice(start + 1).search(/\n### +(?!Other files *$)/im);
-    const end = next === -1 ? text.length : start + 1 + next;
+    const heads = formHeadings(text);
+    const i = heads.findIndex(([, label]) => label.toLowerCase() === "skill.md");
+    if (i === -1) return null;
+    const start = heads[i][0];
+    // The section ends at the next heading, except an `### Other files` left by an earlier extraction.
+    const next = heads.slice(i + 1).find(([, label]) => label.toLowerCase() !== "other files");
+    const end = next ? next[0] - 1 : text.length;
     const md = files.find(f => f.path === "SKILL.md").data.toString("utf8").replace(/\n+$/, "");
     const others = files.filter(f => f.path !== "SKILL.md").sort((a, b) => a.path.localeCompare(b.path));
     const fence = fenceFor(md);
@@ -542,14 +568,15 @@ function bundleContents(skill) {
     let budget = SHOW_BYTES;
     for (const f of [...skill.files].sort((a, b) => (a.path === "SKILL.md" ? -1 : b.path === "SKILL.md" ? 1 : a.path.localeCompare(b.path)))) {
         const text = f.data.toString("utf8");
-        const head = `\`${f.path}\` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`;
+        const size = ` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`;
         if (text.length > budget) {
-            out.push(`- ${head} (too long to show here; read it in the published commit)`);
+            out.push(`- \`${f.path}\`${size} (too long to show here; read it in the published commit)`);
             continue;
         }
         budget -= text.length;
         const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1)));
-        out.push(`<details><summary>${head}</summary>`, "", fence, text.replace(/\n$/, ""), fence, "", "</details>", "");
+        // Markdown isn't rendered inside <summary>; paths are SAFE_PATH, so they need no escaping.
+        out.push(`<details><summary><code>${f.path}</code>${size}</summary>`, "", fence, text.replace(/\n$/, ""), fence, "", "</details>", "");
     }
     return out;
 }
