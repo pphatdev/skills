@@ -6,13 +6,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Keep the title as `[Verify]: <skill-name>`. Once approved, the skill shows your GitHub profile on skills.pphat.me.
+        Keep the title as `[Verify]: <owner>/<skill-name>`. Once approved, the skill shows your GitHub profile on skills.pphat.me.
   - type: input
     id: skill
     attributes:
       label: Skill name
-      description: The published skill you wrote, as it appears in the catalog.
-      placeholder: code-review
+      description: The published skill you wrote, as `owner/skill-name` from the catalog (a bare name works when only one owner has it).
+      placeholder: pphatdev/code-review
     validations:
       required: true
   - type: input

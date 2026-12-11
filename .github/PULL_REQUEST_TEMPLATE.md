@@ -4,7 +4,7 @@
 
 ## Which skills or scripts are affected?
 
-<!-- e.g. .agents/skills/debug/SKILL.md, scripts/validate-skills.sh -->
+<!-- e.g. .agents/skills/pphatdev/debug/SKILL.md, scripts/validate-skills.sh -->
 
 ## Checklist
 

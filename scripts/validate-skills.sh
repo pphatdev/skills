@@ -11,11 +11,13 @@
 # Checks: frontmatter present and closed, name matches the slug regex and
 # the directory name, description present and within length, no unknown
 # frontmatter keys, no reserved (built-in) skill names, no duplicate names
-# across the collection.
+# across the collection. Catalog skills live at skills/<owner>/<skill>/SKILL.md
+# (owner = the author's GitHub handle), so a name is unique per owner there.
 
 set -u
 
 root=${1:-.agents}
+root=${root%/}
 
 files=$(find "$root" -type d \( -name .git -o -name node_modules \) -prune \
   -o -type f -name SKILL.md -print 2>/dev/null | sort)
@@ -31,7 +33,7 @@ fi
 # sq carries a single quote into awk (kept out of the program text so the
 # program can live in one single-quoted block).
 # shellcheck disable=SC2086
-awk -v sq="'" '
+awk -v sq="'" -v root="$root" '
 BEGIN {
   n = split("vibe worktree skill-creator create-plugin code-review find-skills", t, " ")
   for (i = 1; i <= n; i++) RESERVED[t[i]] = 1
@@ -87,10 +89,23 @@ function finish() {
       emit_err(fname ": frontmatter name " sq name sq " != directory " sq dir sq)
     if (name in RESERVED)
       emit_err(fname ": name " sq name sq " collides with a built-in Vibe skill - it would be silently skipped")
-    if (name in SEEN)
-      emit_err(fname ": duplicate name " sq name sq " (also defined in " SEEN[name] ")")
+    # catalog skills: skills/<owner>/<skill>/SKILL.md, names unique per owner
+    key = name
+    skp = root "/skills/"
+    if (index(fname, skp) == 1) {
+      np = split(substr(fname, length(skp) + 1), seg, "/")
+      if (np != 3)
+        emit_err(fname ": catalog skills live at " skp "<owner>/<skill>/SKILL.md")
+      else {
+        if (seg[1] !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/ || length(seg[1]) > 39)
+          emit_err(fname ": owner folder " sq seg[1] sq " must be a GitHub handle (letters, digits, single hyphens, at most 39 chars)")
+        key = seg[1] "/" name
+      }
+    }
+    if (key in SEEN)
+      emit_err(fname ": duplicate name " sq key sq " (also defined in " SEEN[key] ")")
     else
-      SEEN[name] = fname
+      SEEN[key] = fname
   }
 
   # Description checks
