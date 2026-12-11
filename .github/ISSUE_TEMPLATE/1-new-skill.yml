@@ -21,7 +21,7 @@ body:
     id: skill
     attributes:
       label: SKILL.md
-      description: The whole file, frontmatter included.
+      description: The whole file, frontmatter included. A long or multi-file skill sent from skills.pphat.me/submit arrives as a `skill-bundle/1` block; leave it as it is, the bot unpacks it.
       render: markdown
       placeholder: |
         ---

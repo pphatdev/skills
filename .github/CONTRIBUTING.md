@@ -29,7 +29,7 @@ Write the skill on [skills.pphat.me/submit](https://skills.pphat.me/submit)
 
 | Form | Title | For |
 | --- | --- | --- |
-| **[New]** | `[New]: <skill-name>` | A SKILL.md you paste into the issue |
+| **[New]** | `[New]: <skill-name>` | A SKILL.md you paste into the issue, or a `skill-bundle/1` block (the whole folder, gzipped) that [skills.pphat.me/submit](https://skills.pphat.me/submit) fills in for long or multi-file skills |
 | **[Import]** | `[Import]: <owner/repo>` | Skill folders in your public repo (scripts and templates included) |
 | **[Verify]** | `[Verify]: <skill-name>` | Claim authorship of a published skill |
 

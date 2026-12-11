@@ -5,7 +5,8 @@
  * POSIX validator.
  *
  * Issue types (by title prefix, matching the issue forms):
- *   [New]:    a SKILL.md pasted in the issue
+ *   [New]:    a SKILL.md pasted in the issue, or a skill-bundle (the whole folder,
+ *             gzipped) that the site sends when the plain text won't fit in a link
  *   [Import]: skill folders in the submitter's public repo, pinned to a commit
  *   [Verify]: claim authorship of a published skill
  *
@@ -23,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 /* ---------- config ---------- */
 
@@ -197,11 +199,61 @@ const normalize = s => s.replace(/\r\n/g, "\n").trim();
  * the executable bit) and, for imports, where it came from.
  */
 
+/* ---------- skill-bundle ---------- */
+
+/**
+ * A skill folder packed into the [New] form's SKILL.md field by skills.pphat.me, for
+ * skills too long for a prefilled link or with more files than SKILL.md:
+ *
+ *     skill-bundle/1 gzip+base64
+ *     <base64 or base64url of gzip(JSON {"files":[{"path":"SKILL.md","text":"..."}, ...]})>
+ *
+ * Text files only. Every path must pass SAFE_PATH, sizes stay within LIMITS (checked
+ * before and while inflating, so a gzip bomb stops early), and a file starting with
+ * `#!` is made executable.
+ */
+export const BUNDLE_HEADER = "skill-bundle/1 gzip+base64";
+
+/** null when the field isn't a bundle; otherwise the files, or the reason it can't be read. */
+export function unbundle(field) {
+    const text = field.replace(/\r\n/g, "\n").trim();
+    if (!text.startsWith(BUNDLE_HEADER)) return null;
+    const b64 = text.slice(BUNDLE_HEADER.length).replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/_-]+=*$/.test(b64)) return { error: "The skill bundle isn't valid base64. Submit it again from skills.pphat.me/submit." };
+    let data;
+    try {
+        const json = gunzipSync(Buffer.from(b64, "base64"), { maxOutputLength: LIMITS.totalBytes * 2 }).toString("utf8");
+        data = JSON.parse(json);
+    } catch {
+        return { error: "The skill bundle couldn't be unpacked (it may have been cut off). Submit it again from skills.pphat.me/submit." };
+    }
+    const list = Array.isArray(data?.files) ? data.files : null;
+    if (!list?.length) return { error: "The skill bundle has no files." };
+    if (list.length > LIMITS.files) return { error: `The skill bundle has ${list.length} files; the limit is ${LIMITS.files}.` };
+    const files = [];
+    const seen = new Set();
+    for (const f of list) {
+        if (typeof f?.path !== "string" || typeof f?.text !== "string") return { error: "The skill bundle has an entry without a path or text." };
+        if (!SAFE_PATH.test(f.path) || f.path.split("/").some(seg => seg === "." || seg === "..")) return { error: `\`${f.path.slice(0, 120)}\` has characters that aren't allowed in a file path.` };
+        if (seen.has(f.path)) return { error: `\`${f.path}\` appears twice in the skill bundle.` };
+        seen.add(f.path);
+        const buf = Buffer.from(f.text);
+        if (buf.length > LIMITS.fileBytes) return { error: `\`${f.path}\` is ${buf.length} bytes; files are limited to ${LIMITS.fileBytes}.` };
+        files.push({ path: f.path, data: buf, exec: f.text.startsWith("#!") });
+    }
+    if (!seen.has("SKILL.md")) return { error: "The skill bundle has no SKILL.md at its top level." };
+    return { files };
+}
+
 async function fromNew(issue) {
     const form = parseForm(issue.body);
     const errors = [];
     const name = (form["skill name"] ?? "").trim();
-    const md = unfence(form["skill.md"] ?? "");
+    const field = unfence(form["skill.md"] ?? "");
+    const bundle = unbundle(field);
+    if (bundle?.error) return { errors: [bundle.error], skills: [] };
+    const files = bundle ? bundle.files : [{ path: "SKILL.md", data: Buffer.from(field), exec: false }];
+    const md = files.find(f => f.path === "SKILL.md").data.toString("utf8");
     const fm = frontmatter(md);
     if (!fm) errors.push("The SKILL.md has no frontmatter. It must start with a `---` block holding `name` and `description`.");
     else {
@@ -209,7 +261,7 @@ async function fromNew(issue) {
         if (!fm.body) errors.push("The SKILL.md has no instructions after the frontmatter.");
     }
     if (titleValue(issue.title) !== name) errors.push(`Set the issue title to \`[New]: ${name || "<skill-name>"}\`.`);
-    return { errors, skills: [{ name, files: [{ path: "SKILL.md", data: Buffer.from(md), exec: false }], source: null }] };
+    return { errors, skills: [{ name, files, source: null, bundled: !!bundle }] };
 }
 
 async function resolveRef(owner, repo, ref) {
@@ -409,8 +461,10 @@ function renderReport(issue, r, note = "") {
         if (r.claim) lines.push(`Claim: @${r.claim.login} wrote \`${r.claim.name}\`, proven by \`${r.claim.source.repo}@${r.claim.source.sha.slice(0, 7)}\` (\`${r.claim.source.path || "/"}\`).`, "");
     } else if (r.skills.length) {
         lines.push("| skill | files | source |", "| --- | --- | --- |");
-        for (const s of r.skills) lines.push(`| \`${s.name}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : "this issue"} |`);
+        for (const s of r.skills) lines.push(`| \`${s.name}\` | ${s.files.length} | ${s.source ? `\`${s.source.repo}@${s.source.sha.slice(0, 7)}\` \`${s.source.path || "/"}\`` : s.bundled ? "this issue (bundle)" : "this issue"} |`);
         lines.push("");
+        // A bundle is unreadable in the issue, so show reviewers what's inside it.
+        for (const s of r.skills.filter(x => x.bundled)) lines.push(...bundleContents(s), "");
     }
     if (r.errors.length) lines.push("**Fix these, then edit the issue (the checks re-run on every edit):**", "", ...r.errors.map(e => `- ${e}`), "");
     if (r.warnings.length) lines.push("**Warnings:**", "", ...r.warnings.map(w => `- ${w}`), "");
@@ -419,6 +473,25 @@ function renderReport(issue, r, note = "") {
         if (r.kind === "import") lines.push("", `Pinned to \`${r.pinned.sha.slice(0, 7)}\`: later pushes to the repo won't change what gets published. To pick up new commits, comment \`/revalidate\`.`);
     }
     return lines.join("\n");
+}
+
+/** Each bundled file, collapsed, so reviewers can read it. Capped to keep the comment under GitHub's 65,536 characters. */
+const SHOW_BYTES = 45_000;
+function bundleContents(skill) {
+    const out = [`**Files in the \`${skill.name}\` bundle:**`, ""];
+    let budget = SHOW_BYTES;
+    for (const f of [...skill.files].sort((a, b) => (a.path === "SKILL.md" ? -1 : b.path === "SKILL.md" ? 1 : a.path.localeCompare(b.path)))) {
+        const text = f.data.toString("utf8");
+        const head = `\`${f.path}\` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`;
+        if (text.length > budget) {
+            out.push(`- ${head} (too long to show here; read it in the published commit)`);
+            continue;
+        }
+        budget -= text.length;
+        const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1)));
+        out.push(`<details><summary>${head}</summary>`, "", fence, text.replace(/\n$/, ""), fence, "", "</details>", "");
+    }
+    return out;
 }
 
 async function validateAndReport(issue, note) {
