@@ -1,7 +1,6 @@
-# agent-workflows-engineering
+# PPhat Skills
 
-![Agent Workflows Engineering](./assets/cover.jpg)
-
+<img width="1901" height="1079" alt="image" src="https://github.com/user-attachments/assets/9d6111fc-c404-4fb1-a588-fb1446b48c6b" />
 
 A curated collection of skills for agent workflows, following the open
 [Agent Skills](https://agentskills.io) `SKILL.md` format. The same 26
