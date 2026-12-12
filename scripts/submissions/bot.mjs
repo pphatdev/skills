@@ -706,7 +706,8 @@ async function validateAndReport(issue, note) {
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
 
-function commitAndPush(message, paths) {
+/** Commit as the submitter (so they, not the bot, show among the repo's contributors), committed by the bot. */
+function commitAndPush(message, paths, author) {
     if (DRY) {
         log("DRY git commit", JSON.stringify(message.split("\n")[0]), paths.join(" "));
         return "dry-run";
@@ -714,7 +715,7 @@ function commitAndPush(message, paths) {
     git("config", "user.name", BOT_LOGIN);
     git("config", "user.email", BOT_EMAIL);
     git("add", "--", ...paths);
-    git("commit", "-m", message);
+    git("commit", "--author", author, "-m", message);
     for (let i = 0; i < 3; i++) {
         try {
             git("push", "origin", "HEAD");
@@ -736,14 +737,14 @@ function writeAuthors(update) {
 async function publish(issue, r, approver) {
     const login = issue.user.login;
     const userId = issue.user.id;
-    const coauthor = `Co-authored-by: ${login} <${userId}+${login}@users.noreply.github.com>`;
+    const author = `${login} <${userId}+${login}@users.noreply.github.com>`;
     const now = new Date().toISOString();
 
     if (r.kind === "verify") {
         writeAuthors(a => {
             a[r.claim.name] = { ...(a[r.claim.name] ?? {}), author: login, verified: true, proof: r.claim.source, verifiedIn: issue.number, verifiedAt: now };
         });
-        const sha = commitAndPush(`chore(authors): credit @${login} for ${r.claim.name} (#${issue.number})\n\nApproved by @${approver}.\n\n${coauthor}`, [AUTHORS_FILE]);
+        const sha = commitAndPush(`chore(authors): credit @${login} for ${r.claim.name} (#${issue.number})\n\nApproved by @${approver}.`, [AUTHORS_FILE], author);
         return { sha, names: [r.claim.name] };
     }
 
@@ -772,7 +773,7 @@ async function publish(issue, r, approver) {
         names.length > 1 ? `Skills: ${names.join(", ")}.` : "",
         `Approved by @${approver}.`,
     ].filter(Boolean);
-    const sha = commitAndPush(`${subject}\n\n${body.join("\n")}\n\n${coauthor}`, [...names.map(n => `${SKILLS_DIR}/${n}`), AUTHORS_FILE]);
+    const sha = commitAndPush(`${subject}\n\n${body.join("\n")}`, [...names.map(n => `${SKILLS_DIR}/${n}`), AUTHORS_FILE], author);
     return { sha, names };
 }
 
