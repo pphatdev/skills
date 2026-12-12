@@ -24,7 +24,8 @@
  *   and `extracting` are the bot's own and are removed again if a person adds them.
  *
  * Environment: GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
- * optional SITE_DEPLOY_HOOK (POSTed after a publish), DRY_RUN=1 (log writes instead).
+ * optional SITE_DEPLOY_HOOK (POSTed after a publish), DRY_RUN=1 (log writes instead),
+ * optional BOT_LOGIN / BOT_EMAIL (the GitHub App the token belongs to; defaults to github-actions).
  */
 
 import { createHash } from "node:crypto";
@@ -39,6 +40,9 @@ import { gunzipSync, gzipSync } from "node:zlib";
 const REPO = process.env.GITHUB_REPOSITORY ?? "pphatdev/skills";
 const TOKEN = process.env.GITHUB_TOKEN ?? "";
 const DRY = process.env.DRY_RUN === "1";
+// Who the token acts as: commits are authored as this account, and its own issue edits are skipped.
+const BOT_LOGIN = process.env.BOT_LOGIN || "github-actions[bot]";
+const BOT_EMAIL = process.env.BOT_EMAIL || "41898282+github-actions[bot]@users.noreply.github.com";
 const ROOT = process.cwd();
 const SKILLS_DIR = ".agents/skills";
 const AUTHORS_FILE = ".agents/authors.json";
@@ -707,8 +711,8 @@ function commitAndPush(message, paths) {
         log("DRY git commit", JSON.stringify(message.split("\n")[0]), paths.join(" "));
         return "dry-run";
     }
-    git("config", "user.name", "github-actions[bot]");
-    git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
+    git("config", "user.name", BOT_LOGIN);
+    git("config", "user.email", BOT_EMAIL);
     git("add", "--", ...paths);
     git("commit", "-m", message);
     for (let i = 0; i < 3; i++) {
@@ -884,6 +888,8 @@ async function main() {
         return onLabel(issue, event.label?.name ?? "", event.sender?.login ?? "a maintainer");
     }
     if (name === "issues") {
+        // An App token's own edits (title fix, bundle extraction) start a run, unlike GITHUB_TOKEN's.
+        if (event.sender?.login === BOT_LOGIN) return log("own edit");
         if (issue.state !== "open") return;
         if (event.action === "edited" && !event.changes?.body && !event.changes?.title) return;
         const wasApproved = labels.includes("approved") || labels.includes("validated");

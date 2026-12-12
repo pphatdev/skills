@@ -29,13 +29,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Act as the GitHub App (its own name and avatar) when BOT_APP_ID and BOT_PRIVATE_KEY
+      # are set; otherwise as github-actions[bot] with the built-in token.
+      - id: app
+        if: vars.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+      - id: who
+        if: steps.app.outputs.token
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}[bot]" --jq .id)
+          echo "login=${SLUG}[bot]" >> "$GITHUB_OUTPUT"
+          echo "email=${id}+${SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Run the submission bot
         run: node scripts/submissions/bot.mjs
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
+          BOT_LOGIN: ${{ steps.who.outputs.login }}
+          BOT_EMAIL: ${{ steps.who.outputs.email }}
           # Optional: a Cloudflare Pages deploy hook URL, so the site rebuilds after a publish.
           SITE_DEPLOY_HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
