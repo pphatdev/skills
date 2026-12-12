@@ -12,6 +12,7 @@
  *
  * Status labels:  submission → [extracting] → need-fix | validated → approved → published
  *                                                             ↘ need-fix | rejected
+ * A submission is `need-fix` when the checks report any error or warning.
  * A [New] issue carrying a skill-bundle is labelled `extracting` while the bot unpacks it
  * into the issue (SKILL.md as plain text, other files in a hidden skill-files block),
  * then it's reviewed again like any other.
@@ -587,8 +588,11 @@ async function evaluate(issue) {
     return { kind, errors, warnings, skills: built.skills, pinned: built.pinned, fp: fingerprint(kind, built.skills) };
 }
 
+/** Warnings block review too: a submission passes only with no errors and no warnings. */
+const needsFix = r => r.errors.length > 0 || r.warnings.length > 0;
+
 function renderReport(issue, r, note = "") {
-    const ok = !r.errors.length;
+    const ok = !needsFix(r);
     const lines = [MARKER, `<!-- fingerprint:${r.fp ?? ""} -->`, `### ${ok ? "✅ Validated" : "🛠️ Needs fixes"}`, ""];
     if (note) lines.push(`> ${note}`, "");
     if (r.kind === "verify") {
@@ -601,7 +605,7 @@ function renderReport(issue, r, note = "") {
         for (const s of r.skills.filter(x => x.bundled)) lines.push(...bundleContents(s), "");
     }
     if (r.errors.length) lines.push("**Fix these, then edit the issue (the checks re-run on every edit):**", "", ...r.errors.map(e => `- ${e}`), "");
-    if (r.warnings.length) lines.push("**Warnings:**", "", ...r.warnings.map(w => `- ${w}`), "");
+    if (r.warnings.length) lines.push(`**Warnings${r.errors.length ? "" : " (fix these, then edit the issue; the checks re-run on every edit)"}:**`, "", ...r.warnings.map(w => `- ${w}`), "");
     if (ok) {
         lines.push("A maintainer will review it next. Maintainers: add the `approved`, `need-fix` or `rejected` label, or comment `/approve`, `/needs-fix <notes>` or `/reject <reason>`.");
         if (r.kind === "import") lines.push("", `Pinned to \`${r.pinned.sha.slice(0, 7)}\`: later pushes to the repo won't change what gets published. To pick up new commits, comment \`/revalidate\`.`);
@@ -689,8 +693,8 @@ async function validateAndReport(issue, note) {
     const report = renderReport(issue, r, note);
     if (process.env.DRY_REPORT) writeFileSync(process.env.DRY_REPORT, report);
     await upsertReport(issue.number, report);
-    await setStatus(issue, r.errors.length ? "need-fix" : "validated");
-    log(`#${issue.number} ${r.kind}: ${r.errors.length ? `need-fix (${r.errors.length})` : "validated"}`);
+    await setStatus(issue, needsFix(r) ? "need-fix" : "validated");
+    log(`#${issue.number} ${r.kind}: ${needsFix(r) ? `need-fix (${r.errors.length} errors, ${r.warnings.length} warnings)` : "validated"}`);
     return r;
 }
 
@@ -827,7 +831,7 @@ async function act(issue, cmd, arg, actor, via) {
     if (!labels.includes("validated")) return comment(n, `@${actor} this submission isn't \`validated\` yet, so it can't be approved. Wait for the checks to pass (or add the \`revalidate\` label).`);
     const validated = await reportFingerprint(n);
     const r = await evaluate(issue);
-    if (r.errors.length) {
+    if (needsFix(r)) {
         await upsertReport(n, renderReport(issue, r, `Approval by @${actor} stopped: the submission no longer passes.`));
         return setStatus(issue, "need-fix");
     }
