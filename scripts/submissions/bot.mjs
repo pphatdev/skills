@@ -483,7 +483,8 @@ function checkCandidates(skills, errors) {
         const lines = out.split("\n");
         return {
             errors: [...new Set([...errors, ...lines.filter(l => l.startsWith("ERROR")).map(strip)])],
-            warnings: lines.filter(l => l.startsWith("WARN")).map(strip),
+            // The validator checks the whole catalog; only the submission's own warnings count.
+            warnings: lines.filter(l => l.startsWith("WARN") && skills.some(s => l.includes(`/${SKILLS_DIR}/${s.owner}/${s.name}/`))).map(strip),
         };
     } finally {
         rmSync(tmp, { recursive: true, force: true });
