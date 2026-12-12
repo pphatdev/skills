@@ -6,7 +6,8 @@
  *
  * Issue types (by title prefix, matching the issue forms):
  *   [New]:    a SKILL.md pasted in the issue, or a skill-bundle (the whole folder,
- *             gzipped) that the site sends when the plain text won't fit in a link
+ *             gzipped, binary files included) that the site sends when the plain text
+ *             won't fit in a link
  *   [Import]: skill folders in the submitter's public repo, pinned to a commit
  *   [Verify]: claim authorship of a published skill
  *
@@ -268,14 +269,18 @@ const normalize = s => s.replace(/\r\n/g, "\n").trim();
  *     skill-bundle/1 gzip+base64
  *     <base64 or base64url of gzip(JSON {"files":[{"path":"SKILL.md","text":"..."}, ...]})>
  *
- * Text files only. Every path must pass SAFE_PATH, sizes stay within LIMITS (checked
- * before and while inflating, so a gzip bomb stops early), and a file starting with
- * `#!` is made executable.
+ * Each file carries either `text` (UTF-8) or `base64` (its bytes, for binary files such
+ * as images). Every path must pass SAFE_PATH, sizes stay within LIMITS (checked before
+ * and while inflating, so a gzip bomb stops early), and a file starting with `#!` is
+ * made executable.
  */
 export const BUNDLE_HEADER = "skill-bundle/1 gzip+base64";
 
+/** Bytes a text file can hold: valid UTF-8 with no NUL. Anything else travels as base64. */
+export const isText = buf => !buf.includes(0) && Buffer.from(buf.toString("utf8")).equals(buf);
+
 /**
- * gzip(JSON {"files":[{path,text}]}) in base64 → files, or the reason it can't be read.
+ * gzip(JSON {"files":[{path,text|base64}]}) in base64 → files, or the reason it can't be read.
  * Shared by the bundle and the hidden skill-files block, with the same limits.
  */
 function unpackFiles(b64, what) {
@@ -293,13 +298,16 @@ function unpackFiles(b64, what) {
     const files = [];
     const seen = new Set();
     for (const f of list) {
-        if (typeof f?.path !== "string" || typeof f?.text !== "string") return { error: `The ${what} has an entry without a path or text.` };
+        const hasText = typeof f?.text === "string";
+        const hasBytes = typeof f?.base64 === "string";
+        if (typeof f?.path !== "string" || hasText === hasBytes) return { error: `The ${what} has an entry without a path, or without exactly one of text and base64.` };
+        if (hasBytes && !/^[A-Za-z0-9+/]*=*$/.test(f.base64)) return { error: `\`${f.path.slice(0, 120)}\` in the ${what} isn't valid base64.` };
         if (!SAFE_PATH.test(f.path) || f.path.split("/").some(seg => seg === "." || seg === "..")) return { error: `\`${f.path.slice(0, 120)}\` has characters that aren't allowed in a file path.` };
         if (seen.has(f.path)) return { error: `\`${f.path}\` appears twice in the ${what}.` };
         seen.add(f.path);
-        const buf = Buffer.from(f.text);
+        const buf = hasText ? Buffer.from(f.text) : Buffer.from(f.base64, "base64");
         if (buf.length > LIMITS.fileBytes) return { error: `\`${f.path}\` is ${buf.length} bytes; files are limited to ${LIMITS.fileBytes}.` };
-        files.push({ path: f.path, data: buf, exec: f.text.startsWith("#!") });
+        files.push({ path: f.path, data: buf, exec: buf.subarray(0, 2).toString("latin1") === "#!" });
     }
     return { files };
 }
@@ -319,7 +327,8 @@ export function unbundle(field) {
 /** Where an extracted bundle keeps the files besides SKILL.md: a hidden comment at the end of the body. Standard base64, so no "--" inside the comment. */
 const FILES_RE = /<!-- skill-files\/1 gzip\+base64\n([A-Za-z0-9+/=\s]+?)\n-->/;
 
-export const packFiles = files => gzipSync(Buffer.from(JSON.stringify({ files: files.map(f => ({ path: f.path, text: f.data.toString("utf8") })) }))).toString("base64");
+export const packFiles = files =>
+    gzipSync(Buffer.from(JSON.stringify({ files: files.map(f => (isText(f.data) ? { path: f.path, text: f.data.toString("utf8") } : { path: f.path, base64: f.data.toString("base64") })) }))).toString("base64");
 
 /** The files in an extracted issue's hidden block (never SKILL.md: that's the visible field), null when there's none. */
 export function extraFiles(body = "") {
@@ -354,7 +363,7 @@ export function extractedBody(body, files) {
     const fence = fenceFor(md);
     const section = [`### SKILL.md`, "", `${fence}markdown`, md, fence];
     if (others.length) {
-        section.push("", "### Other files", "", ...others.map(f => `- \`${f.path}\` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`), "", "_Unpacked from a skill-bundle by the bot. Edit the SKILL.md above to change it; to change these files, submit the skill again._");
+        section.push("", "### Other files", "", ...others.map(f => `- \`${f.path}\` · ${f.data.length} bytes${isText(f.data) ? "" : " · binary"}${f.exec ? " · executable" : ""}`), "", "_Unpacked from a skill-bundle by the bot. Edit the SKILL.md above to change it; to change these files, submit the skill again._");
     }
     let out = `${text.slice(0, start)}${section.join("\n")}\n${text.slice(end)}`.replace(FILES_RE, "").trimEnd();
     if (others.length) out += `\n\n<!-- skill-files/1 gzip+base64\n${packFiles(others)}\n-->`;
@@ -624,8 +633,12 @@ function bundleContents(skill) {
     const out = [`**Files in the \`${skillId(skill)}\` bundle:**`, ""];
     let budget = SHOW_BYTES;
     for (const f of [...skill.files].sort((a, b) => (a.path === "SKILL.md" ? -1 : b.path === "SKILL.md" ? 1 : a.path.localeCompare(b.path)))) {
-        const text = f.data.toString("utf8");
         const size = ` · ${f.data.length} bytes${f.exec ? " · executable" : ""}`;
+        if (!isText(f.data)) {
+            out.push(`- \`${f.path}\`${size} · binary (not shown; check it in the published commit)`);
+            continue;
+        }
+        const text = f.data.toString("utf8");
         if (text.length > budget) {
             out.push(`- \`${f.path}\`${size} (too long to show here; read it in the published commit)`);
             continue;
